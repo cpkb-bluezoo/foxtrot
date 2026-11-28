@@ -30,19 +30,25 @@ AM_CPPFLAGS = -I$(top_srcdir)/include
 AM_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS)
 LDADD = $(top_builddir)/src/libfoxtrot.la
 
-INTEGRATION_PROGS = interop-server interop-client interop-key interop-sign
-INTEGRATION_TESTS = interop-openssh.sh interop-keyfiles.sh interop-certsign.sh
+INTEGRATION_PROGS = interop-server interop-client interop-key interop-sign \
+  translation-check
+INTEGRATION_TESTS = interop-openssh.sh interop-keyfiles.sh interop-certsign.sh \
+  translation.sh
 
 interop_server_SOURCES = interop-server.c interop-util.h
 interop_client_SOURCES = interop-client.c interop-util.h
 interop_key_SOURCES = interop-key.c
 interop_sign_SOURCES = interop-sign.c
+translation_check_SOURCES = translation-check.c
+## It asks for reasons with certificates of the unit tests' vectors.
+translation_check_CPPFLAGS = $(AM_CPPFLAGS) -I$(top_srcdir)/tests
+translation_check_LDADD = $(LDADD) $(LTLIBINTL)
 
 check_PROGRAMS = $(INTEGRATION_PROGS)
 TESTS = $(INTEGRATION_TESTS)
 
 EXTRA_DIST = interop-openssh.sh interop-keyfiles.sh interop-certsign.sh \
-  interop-common.sh
+  interop-common.sh translation.sh
 
 ## The test scripts find the programs next to them.
 TESTS_ENVIRONMENT = srcdir=$(srcdir) builddir=$(builddir)

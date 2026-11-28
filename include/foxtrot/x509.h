@@ -102,7 +102,8 @@ void gf_x509_trust_require_ocsp (gf_x509_trust *t, int require);
 
 /* Does the trust store vouch for the chain of KEY, for PURPOSE, at NOW (seconds
    since 1970)?  GF_OK, or GF_ERR_HOSTKEY with *WHY (if not NULL) a short
-   reason.  The checks, all of which must pass:
+   reason for a person to read, translated into the user's language: do not
+   compare it.  The checks, all of which must pass:
 
      - the chain leads from the end certificate, each issued by the next,
        to a CA in the store, none of them signed with MD5 or SHA-1 and none

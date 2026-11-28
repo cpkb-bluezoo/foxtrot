@@ -17,4 +17,6 @@
 # <https://www.gnu.org/licenses/>.
 
 # List of source files containing translatable strings.
+src/cert.c
 src/status.c
+src/x509.c

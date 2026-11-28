@@ -325,7 +325,9 @@ int gf_cert_has_principal (const gf_key *cert, const char *name, size_t n,
    time in seconds since 1970.  GF_OK, or GF_ERR_HOSTKEY with *WHY (if not
    NULL) a short reason: wrong type, not yet valid, expired, a critical
    option on a host certificate, a critical option this library does not
-   know.  The known critical options of a user certificate are
+   know.  The reason is for a person to read and is translated into the
+   user's language: do not compare it.  The known critical options of a user
+   certificate are
    "force-command", "source-address" and "verify-required"; honouring them is
    the caller's (see auth.h), and a "force-command" or "source-address"
    that is empty or not a single string is refused here.  */

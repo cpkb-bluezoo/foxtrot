@@ -55,6 +55,7 @@ Makefile
 /integration/interop-server
 /integration/interop-key
 /integration/interop-sign
+/integration/translation-check
 /examples/ssh-run
 /examples/sftp-get
 /examples/ssh-serve

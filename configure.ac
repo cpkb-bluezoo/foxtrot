@@ -109,6 +109,28 @@ AS_IF([test "x$enable_warnings" = xyes],
                -Wformat=2 -Wundef -pedantic; do
      GF_CHECK_CFLAG([$flag])
    done])
+
+dnl glibc 2.43 and later make strchr, memchr and the like into macros that
+dnl use _Generic, and clang with -pedantic reports that where we call them.
+dnl Only where it does is that one warning turned off.  gcc with -pedantic
+dnl still reports a C11 construct of our own.
+AS_IF([test "x$enable_warnings" = xyes],
+  [AC_MSG_CHECKING([whether calling strchr warns of a C11 extension])
+   gf_save_CFLAGS=$CFLAGS
+   gf_strchr_warns=no
+   CFLAGS="$gf_save_CFLAGS $STD_CFLAGS -pedantic -Werror"
+   AC_COMPILE_IFELSE(
+     [AC_LANG_PROGRAM([[#include <string.h>]],
+        [[return strchr ("", 0) == 0;]])],
+     [],
+     [CFLAGS="$CFLAGS -Wno-c11-extensions"
+      AC_COMPILE_IFELSE(
+        [AC_LANG_PROGRAM([[#include <string.h>]],
+           [[return strchr ("", 0) == 0;]])],
+        [gf_strchr_warns=yes
+         WARN_CFLAGS="$WARN_CFLAGS -Wno-c11-extensions"])])
+   CFLAGS=$gf_save_CFLAGS
+   AC_MSG_RESULT([$gf_strchr_warns])])
 AC_SUBST([WARN_CFLAGS])
 
 AC_CONFIG_FILES([Makefile

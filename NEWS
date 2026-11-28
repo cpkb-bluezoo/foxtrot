@@ -2,38 +2,41 @@ foxtrot NEWS - history of user-visible changes.
 
 * Noteworthy changes in release 0.0.1 (2026-11-28) [alpha]
 
-** First development version.
-** User authentication: gf_auth_server and gf_auth_client.
-** The connection protocol: gf_chans.
-** SFTP version 3: gf_sftp_server and gf_sftp_client.
-** The session object: gf_session.
-** OpenSSH certificates (user and host), public key text form.
-** known_hosts: gf_knownhosts, with @cert-authority and @revoked.
-** FIDO security keys (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256) for server-side verification.
-** FIDO security keys on the client side: private key files of security keys are read (gf_key_sk_handle, gf_key_sk_flags, gf_key_sk_attach_handle), and gf_sk_signature_pack makes the signature blob from a token's raw or DER answer.
-** Passphrase-protected private key files (the application supplies bcrypt-pbkdf).
-** New status GF_ERR_PASSPHRASE.
-** X.509 chains as keys (RFC 6187), with GnuTLS: gf_key_with_x509, gf_x509_trust, gf_x509_verify.
-** Stapled OCSP responses are checked with an X.509 chain (gf_key_with_x509_ocsp, gf_x509_trust_require_ocsp).
-** A server session enforces what a user's certificate permits (pty, forwarding); gf_session_permits.
-** Client keys can be elsewhere (agent, token, HSM): the sign event, gf_auth_client_sign_respond.
-** The ssh-agent protocol for clients (agent.h), with no I/O: a push-parsing frame reader, requests for identities, signatures and session-bind@openssh.com, and parsers of the replies that skip what the key policy refuses; tested against messages of OpenSSH's ssh-agent, fuzzed, and used by the interoperability test with keys that have a passphrase, certificates and destination constraints.
-** gf_conn_info has two more members, host_sig and host_sig_len: the host key's signature of the first exchange hash, for gf_agent_session_bind.
-** libgcrypt 1.12.4 or later is required, at build and at run time: earlier versions abort on some Ed25519 keys.
-** Fuzz targets (fuzz/) with a coverage-guided driver; sanitizer builds are clean.
-** A private key file with a zero, one or repeated RSA prime is refused (libgcrypt crashed on it).
-** gf_knownhosts_add and gf_knownhosts_format refuse host names that a line would not carry: a leading #, @ or !, wildcards, brackets.
-** authorized_keys files (authkeys.h): gf_authkeys_check enforces from, expiry-time, cert-authority, principals and verify-required, and reports command, the no- options, restrict, permitopen, permitlisten and environment.
-** gf_session_deny and gf_session_force pass an authorized_keys line's restrictions to the session; gf_auth_server_config.principals_by_application lets the application decide who a certificate is for.
-** OpenSSH key revocation lists (krl.h): gf_krl_load, gf_krl_check; agrees with ssh-keygen -Q. gf_auth_server_config.krl refuses revoked keys and certificates.
-** Certificates can be made (gf_cert_sign, gf_cert_spec): user and host certificates, signed by CAs of each kind, accepted by sshd and ssh.
-** SFTP extensions (sftp.h): posix-rename, statvfs, fstatvfs, hardlink, fsync, lsetstat, limits, expand-path, copy-data and users-groups-by-id, typed for client and server, advertised in VERSION, checked both ways; tested against OpenSSH's sftp-server, sftp and scp.
-** gf_sftp_server_config has two more members (extensions, nextensions).
-** Unix socket forwarding (OpenSSH's streamlocal): direct-streamlocal and forwarded-streamlocal channels, streamlocal-forward and its cancel; the session enforces permit-port-forwarding for them, and gf_authkey_permits_open_path and _listen_path say whether a line allows sockets.
-** gf_chan_open and gf_global_request have a path member; enums gf_chan_type and gf_global_type have new values at the end.
-** Other key formats (keyfmt.h): RFC 4716 public keys, PEM and DER keys (SPKI, PKCS#8 also under PBES2, PKCS#1, SEC1), PuTTY format 3 files, and randomart; all agree with openssl, ssh-keygen and puttygen. The old PEM encryption, PBES1, SHA-1 key derivations and PuTTY formats 1 and 2 are refused.
-** Example programs (examples/): ssh-run, sftp-get, ssh-serve, keyinfo, krl-check, cert-sign, installed as source and run by make check.
-** Man pages: foxtrot(7) and foxtrot_NAME(3) for every public header, made from the headers.
+** First release.  foxtrot is an SSH-2 engine that does no I/O: the application hands it the bytes it receives and writes those it is given back.  The API and ABI may still change.
+
+** Requires libgcrypt 1.12.4 or later, at build and at run time.  GnuTLS 3.8 or later is optional, for X.509 keys.
+
+** Transport (conn.h): negotiation, key exchange, rekeying, EXT_INFO and the service request.  Strict key exchange is required.
+
+** Key exchange: the post-quantum hybrids mlkem768x25519-sha256, sntrup761x25519-sha512, mlkem768nistp256-sha256 and mlkem1024nistp384-sha384, then curve25519-sha256 and ECDH on P-256 and P-384.
+
+** Ciphers: chacha20-poly1305, aes256-gcm and aes128-gcm.
+
+** Left out as insecure: SSH-1, CBC and CTR ciphers, separate MACs, SHA-1, finite-field Diffie-Hellman, ssh-rsa, DSA and compression.
+
+** User authentication, client and server: public key (also host-bound), password and keyboard-interactive.  A client's keys can be elsewhere (agent, token, HSM).
+
+** The connection protocol: channels with strict flow control, session requests, and TCP and Unix socket forwarding.
+
+** SFTP version 3, client and server, with OpenSSH's extensions: posix-rename, statvfs, fstatvfs, hardlink, fsync, lsetstat, limits, expand-path, copy-data and users-groups-by-id.
+
+** A session object (session.h) that combines these under one set of events.  A server's enforces what a user's certificate permits, and the restrictions the application passes to it from an authorized_keys line.
+
+** Keys: Ed25519, ECDSA P-256 and P-384, and RSA, as blobs, public key text and OpenSSH private key files, also passphrase-protected (the application supplies bcrypt-pbkdf).  FIDO security keys, for client and server; talking to the token is the application's.
+
+** Other key formats (keyfmt.h): RFC 4716, PEM and DER (SPKI, PKCS#8 also under PBES2, PKCS#1, SEC1), PuTTY format 3 and randomart.  The old PEM encryption, PBES1, SHA-1 key derivations and PuTTY formats 1 and 2 are refused.
+
+** OpenSSH user and host certificates: reading, checking and making them.
+
+** known_hosts files, with @cert-authority and @revoked; authorized_keys files and their options; OpenSSH key revocation lists.
+
+** The messages of the ssh-agent protocol, for a client (agent.h).
+
+** X.509 chains as keys (RFC 6187), validated against a trust store with CRLs and stapled OCSP responses.  Not tested against any other SSH implementation.
+
+** Example programs: ssh-run, sftp-get, ssh-serve, keyinfo, krl-check and cert-sign.
+
+** Man pages foxtrot(7) and foxtrot_NAME(3) for every public header, and a Texinfo manual.
 
 -----
 

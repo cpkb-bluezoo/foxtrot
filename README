@@ -70,7 +70,7 @@ never consulted.  Nothing is fetched from the network.
 Status
 ------
 
-Pre-alpha.  What exists today:
+Alpha: the API and ABI may still change.  What exists today:
 
   wire      the data types of RFC 4251 (string, mpint, name-list)
   policy    the closed set of key exchanges, signatures and ciphers

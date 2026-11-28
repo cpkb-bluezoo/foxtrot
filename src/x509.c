@@ -43,6 +43,7 @@
 #include <foxtrot/x509.h>
 
 #include "internal.h"
+#include "gettext.h"
 #include "keyint.h"
 
 void
@@ -511,12 +512,12 @@ in_dates (gnutls_x509_crt_t c, uint64_t now, const char **why)
 
   if (act == (time_t) -1 || exp == (time_t) -1)
     {
-      *why = "unreadable validity";
+      *why = _("unreadable validity");
       return 0;
     }
   if (act > 0 && now < (uint64_t) act)
     {
-      *why = "not yet valid";
+      *why = _("not yet valid");
       return 0;
     }
   /* GnuTLS returns a date before the epoch as a negative time_t.  Casting
@@ -526,7 +527,7 @@ in_dates (gnutls_x509_crt_t c, uint64_t now, const char **why)
   if (exp != GNUTLS_X509_NO_WELL_DEFINED_EXPIRATION
       && (exp < 0 || now >= (uint64_t) exp))
     {
-      *why = "expired";
+      *why = _("expired");
       return 0;
     }
   return 1;
@@ -784,14 +785,14 @@ check_ocsp (const gf_x509_trust *t, const gf_key *key, gnutls_x509_crt_t *crt,
       d.size = (unsigned) key->x509->ocsplen[r];
       if (gnutls_ocsp_resp_init (&resp) != 0)
         {
-          *why = "bad OCSP response";
+          *why = _("bad OCSP response");
           return 0;
         }
       if (gnutls_ocsp_resp_import (resp, &d) != 0
           || gnutls_ocsp_resp_get_status (resp) != GNUTLS_OCSP_RESP_SUCCESSFUL)
         {
           gnutls_ocsp_resp_deinit (resp);
-          *why = "bad OCSP response";
+          *why = _("bad OCSP response");
           return 0;
         }
       for (idx = 0; idx < 64; idx++)
@@ -817,7 +818,7 @@ check_ocsp (const gf_x509_trust *t, const gf_key *key, gnutls_x509_crt_t *crt,
                   || v != 0 || !responder_in_dates (resp, issuer, now))
                 {
                   gnutls_ocsp_resp_deinit (resp);
-                  *why = "bad OCSP response";
+                  *why = _("bad OCSP response");
                   return 0;
                 }
               if (this_u <= 0 || now < (uint64_t) this_u
@@ -826,19 +827,19 @@ check_ocsp (const gf_x509_trust *t, const gf_key *key, gnutls_x509_crt_t *crt,
                       : now >= (uint64_t) this_u + OCSP_NO_NEXT_SECONDS))
                 {
                   gnutls_ocsp_resp_deinit (resp);
-                  *why = "stale OCSP response";
+                  *why = _("stale OCSP response");
                   return 0;
                 }
               if (cstatus == GNUTLS_OCSP_CERT_REVOKED)
                 {
                   gnutls_ocsp_resp_deinit (resp);
-                  *why = "revoked";
+                  *why = _("revoked");
                   return 0;
                 }
               if (cstatus != GNUTLS_OCSP_CERT_GOOD)
                 {
                   gnutls_ocsp_resp_deinit (resp);
-                  *why = "OCSP status unknown";
+                  *why = _("OCSP status unknown");
                   return 0;
                 }
               if (i == 0)
@@ -849,7 +850,7 @@ check_ocsp (const gf_x509_trust *t, const gf_key *key, gnutls_x509_crt_t *crt,
     }
   if (t->require_ocsp && !leaf_good)
     {
-      *why = "no OCSP response";
+      *why = _("no OCSP response");
       return 0;
     }
   return 1;
@@ -878,7 +879,7 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
     {
       if (import_crt (&crt[i], key->x509->der[i], key->x509->len[i]) != GF_OK)
         {
-          w = "unreadable certificate";
+          w = _("unreadable certificate");
           goto out;
         }
       n++;
@@ -898,23 +899,23 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
         | GNUTLS_PROFILE_TO_VFLAGS (GNUTLS_PROFILE_MEDIUM),
         &status, NULL) != 0)
     {
-      w = "chain could not be checked";
+      w = _("chain could not be checked");
       goto out;
     }
   if (status != 0)
     {
       if (status & GNUTLS_CERT_REVOKED)
-        w = "revoked";
+        w = _("revoked");
       else if (status & GNUTLS_CERT_PURPOSE_MISMATCH)
-        w = "not for this purpose";
+        w = _("not for this purpose");
       else if (status & GNUTLS_CERT_INSECURE_ALGORITHM)
-        w = "weak algorithm";
+        w = _("weak algorithm");
       else if (status & GNUTLS_CERT_SIGNER_NOT_FOUND)
-        w = "unknown signer";
+        w = _("unknown signer");
       else if (status & GNUTLS_CERT_SIGNER_NOT_CA)
-        w = "signer is not a CA";
+        w = _("signer is not a CA");
       else
-        w = "chain not trusted";
+        w = _("chain not trusted");
       goto out;
     }
   /* The CA's dates: some CA in the store that issued the last certificate
@@ -922,7 +923,7 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
      left to us.)  */
   {
     int found = 0;
-    const char *cw = "no valid CA";
+    const char *cw = _("no valid CA");
     gnutls_x509_crt_t ca = NULL;
 
     for (i = 0; i < t->nca && !found; i++)
@@ -979,7 +980,7 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
       }
     if (have && !mine)
       {
-        w = "not for this purpose";
+        w = _("not for this purpose");
         goto out;
       }
   }
@@ -987,12 +988,12 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
   if (gnutls_x509_crt_get_key_usage (crt[0], &ku, &crit) >= 0
       && !(ku & GNUTLS_KEY_DIGITAL_SIGNATURE))
     {
-      w = "key usage lacks digitalSignature";
+      w = _("key usage lacks digitalSignature");
       goto out;
     }
   if (purpose == GF_X509_SERVER && name != NULL && !name_matches (crt[0], name))
     {
-      w = "name does not match";
+      w = _("name does not match");
       goto out;
     }
   ok = 1;
@@ -1002,7 +1003,7 @@ out:
   if (ok)
     return GF_OK;
   if (why)
-    *why = w ? w : "chain not trusted";
+    *why = w ? w : _("chain not trusted");
   return r;
 }
 

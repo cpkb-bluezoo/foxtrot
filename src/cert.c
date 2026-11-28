@@ -31,6 +31,7 @@
 #include <foxtrot/wire.h>
 
 #include "internal.h"
+#include "gettext.h"
 #include "keyint.h"
 
 #define CERT_SUFFIX "-cert-v01@openssh.com"
@@ -548,35 +549,35 @@ gf_cert_check (const gf_key *k, int type, uint64_t now, const char **why)
   if (k == NULL || k->cert == NULL)
     return GF_ERR_INVAL;
   if ((int) k->cert->type != type)
-    w = type == GF_CERT_HOST ? "not a host certificate"
-                             : "not a user certificate";
+    w = type == GF_CERT_HOST ? _("not a host certificate")
+                             : _("not a user certificate");
   else if (now < k->cert->valid_after)
-    w = "not yet valid";
+    w = _("not yet valid");
   else if (now >= k->cert->valid_before)
-    w = "expired";
+    w = _("expired");
   else
     while (w == NULL && gf_cert_critical_next (k, &pos, &name, &data))
       {
         if (type == GF_CERT_HOST)
-          w = "critical option on a host certificate";
+          w = _("critical option on a host certificate");
         else if (!gf_slice_equals (name, "force-command")
                  && !gf_slice_equals (name, "source-address")
                  && !gf_slice_equals (name, "verify-required"))
-          w = "unknown critical option";
+          w = _("unknown critical option");
         else
           {
             gf_slice v;
 
             if (!option_value (data, &v))
-              w = "malformed critical option";
+              w = _("malformed critical option");
             else if (!gf_slice_equals (name, "verify-required") && v.len == 0)
-              w = "empty critical option";
+              w = _("empty critical option");
             else if (gf_slice_equals (name, "force-command")
                      && memchr (v.data, '\0', v.len) != NULL)
-              w = "malformed critical option";
+              w = _("malformed critical option");
             else if (gf_slice_equals (name, "source-address")
                      && walk_list (v, 0, NULL) < 0)
-              w = "malformed source-address";
+              w = _("malformed source-address");
           }
       }
   if (why)

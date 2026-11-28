@@ -116,6 +116,10 @@ never touches:
                       supplies it from python3's bcrypt module, as an
                       application would supply its own); needs ssh-keygen
                       and python3 with the bcrypt module.
+  translation.sh      the library's text for people comes back translated:
+                      translation-check asks for it with a catalogue made
+                      from the message template; needs xgettext, msgfmt, a
+                      UTF-8 locale other than C, and a build with NLS.
   interop-certsign.sh certificates made by gf_cert_sign (interop-sign is
                       the tool): ssh-keygen -L reads their fields, sshd
                       takes user certificates from CAs of each kind and

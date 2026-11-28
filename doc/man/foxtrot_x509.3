@@ -108,7 +108,7 @@ void \fBgf_x509_trust_require_ocsp\fP (gf_x509_trust *t, int require);
 With REQUIRE, a chain is good only if the end certificate comes with a good, fresh OCSP response from its issuer (default: it is not required, but one that is there is always checked).  A server that does not staple then fails the client; for a closed PKI whose servers all do.
 .TP
 int \fBgf_x509_verify\fP (const gf_x509_trust *t, const gf_key *key, int purpose, const char *name, uint64_t now, const char **why);
-Does the trust store vouch for the chain of KEY, for PURPOSE, at NOW (seconds since 1970)?  GF_OK, or GF_ERR_HOSTKEY with *WHY (if not NULL) a short reason.  The checks, all of which must pass:
+Does the trust store vouch for the chain of KEY, for PURPOSE, at NOW (seconds since 1970)?  GF_OK, or GF_ERR_HOSTKEY with *WHY (if not NULL) a short reason for a person to read, translated into the user's language: do not compare it.  The checks, all of which must pass:
 .IP \(bu 3
 the chain leads from the end certificate, each issued by the next, to a CA in the store, none of them signed with MD5 or SHA\-1 and none of them a key weaker than 112 bits;
 .IP \(bu 3
