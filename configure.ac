@@ -19,8 +19,6 @@ dnl License along with this program.  If not, see
 dnl <https://www.gnu.org/licenses/>.
 
 AC_PREREQ([2.71])
-dnl Bugs go to the author until GNU accepts the package; then to
-dnl bug-foxtrot@gnu.org (here, README and po/Makevars).
 AC_INIT([foxtrot], [0.0.1], [dog@gnu.org], [foxtrot],
         [https://www.gnu.org/software/foxtrot/])
 AC_CONFIG_SRCDIR([src/wire.c])

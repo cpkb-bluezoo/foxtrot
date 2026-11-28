@@ -136,7 +136,26 @@ peer can send), and GnuTLS >= 3.8 for X.509 keys (optional).
   make check
 
 autogen.sh needs autoconf, automake, libtool and gettext (autopoint).
-The build is expected to be free of compiler warnings.
+The build is expected to be free of compiler warnings.  INSTALL, which a
+release tarball holds, describes configure and make in general.  The version
+number is in NEWS, and "./configure --version" prints it.
+
+Source layout
+-------------
+
+  include/foxtrot/  the public headers
+  src/              the library
+  doc/              the manual (Texinfo) and the man pages, with gen-man.py,
+                    which makes the section 3 pages from the headers
+  examples/         complete programs that use the library
+  tests/            the unit tests ("make check"), their vectors, and the
+                    scripts that make them
+  fuzz/             fuzz targets and their inputs, which "make check" runs
+                    through once
+  integration/      tests against other implementations
+                    ("make check-integration")
+  po/               translations
+  ci/               the container that continuous integration builds in
 
 Reporting bugs
 --------------
@@ -172,3 +191,12 @@ copy: ssh-run (run a command), sftp-get (fetch a file), ssh-serve (a small
 server), keyinfo, krl-check and cert-sign, with example.h for the part of an
 application that the library leaves out.  They are installed as source in the
 documentation directory, and run by make check.
+
+-----
+
+Copyright (C) 2026 Chris Burdess <dog@gnu.org>
+
+Copying and distribution of this file, with or without modification,
+are permitted in any medium without royalty provided the copyright
+notice and this notice are preserved.  This file is offered as-is,
+without any warranty.

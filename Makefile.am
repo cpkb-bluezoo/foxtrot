@@ -47,6 +47,13 @@ gen-ChangeLog:
 	   && git log --date=short \
 	        --pretty='%ad  %an  <%ae>%n%n%w(76,8,8)* %s%n%+b') \
 	    > "$(distdir)/cl-t" \
+	  && printf '%s\n' '' '-----' '' \
+	       'Copyright (C) 2026 Chris Burdess <dog@gnu.org>' '' \
+	       'Copying and distribution of this file, with or without modification,' \
+	       'are permitted in any medium without royalty provided the copyright' \
+	       'notice and this notice are preserved.  This file is offered as-is,' \
+	       'without any warranty.' \
+	       >> "$(distdir)/cl-t" \
 	  && rm -f "$(distdir)/ChangeLog" \
 	  && mv "$(distdir)/cl-t" "$(distdir)/ChangeLog"; \
 	fi

@@ -61,4 +61,4 @@ fuzz_certsign_SOURCES = fuzz-certsign.c driver.c fuzz-common.h
 fuzz_keyfmt_SOURCES = fuzz-keyfmt.c driver.c fuzz-common.h
 fuzz_agent_SOURCES = fuzz-agent.c driver.c fuzz-common.h
 
-EXTRA_DIST = run-corpus.sh gen-seeds.py lsan.supp corpus
+EXTRA_DIST = README run-corpus.sh gen-seeds.py lsan.supp corpus

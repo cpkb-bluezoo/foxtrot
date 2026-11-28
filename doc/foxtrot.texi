@@ -83,6 +83,11 @@ finite-field Diffie-Hellman, no SHA-1 and no @samp{ssh-rsa}; a peer that can
 speak nothing else is refused, and the chapter @ref{Security policy} says
 why for each.
 
+@cindex bug reports
+@cindex reporting bugs
+Please report bugs, including documentation bugs, to
+@email{dog@@gnu.org}.
+
 @node Design
 @chapter Design
 

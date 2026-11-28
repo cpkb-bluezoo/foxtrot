@@ -222,3 +222,12 @@ gf_strerror) must be wrapped in _() from src/gettext.h and its source file
 listed in po/POTFILES.in.  Text sent to a peer (disconnect descriptions) is
 English and fixed, and is not translated.  Do not translate RFC-defined
 identifiers.
+
+-----
+
+Copyright (C) 2026 Chris Burdess <dog@gnu.org>
+
+Copying and distribution of this file, with or without modification,
+are permitted in any medium without royalty provided the copyright
+notice and this notice are preserved.  This file is offered as-is,
+without any warranty.
