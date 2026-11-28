@@ -46,6 +46,7 @@ cleanup ()
   rm -rf "$dir"
 }
 trap cleanup EXIT HUP INT TERM
+. "$srcdir/interop-common.sh"
 
 fails=0
 fail ()
@@ -67,6 +68,7 @@ for t in $keys; do
   $SSH_KEYGEN -q -t $t $b -N '' -f "$dir/uk_$t" || exit 99
   $SSH_KEYGEN -q -t $t $b -N '' -f "$dir/hk_$t" || exit 99
 done
+no_penalties=$(sshd_no_penalties "$dir/hk_ed25519")
 
 sign ()		# ARGS...    (foxtrot's signer)
 {
@@ -137,6 +139,7 @@ KbdInteractiveAuthentication no
 UsePAM no
 StrictModes no
 LogLevel ERROR
+$no_penalties
 EOT
 "$SSHD" -D -e -f "$dir/sshd_config" > "$dir/sshd.log" 2>&1 &
 sshd_pid=$!
@@ -168,7 +171,7 @@ run_ssh ()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do ro="$ro $1"; shift; done
   [ "$1" = -- ] && shift
   # shellcheck disable=SC2086
-  timeout 60 "$SSH" $sshopts -i "$dir/$rk" -o CertificateFile="$dir/$rc" $ro \
+  "$TIMEOUT" 60 "$SSH" $sshopts -i "$dir/$rk" -o CertificateFile="$dir/$rc" $ro \
     "$user@127.0.0.1" "$@" > "$dir/ssh.out" 2> "$dir/ssh.err" < /dev/null
 }
 

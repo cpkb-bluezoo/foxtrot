@@ -79,7 +79,7 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
   gf_cert_spec sp;
   gf_key *c = NULL;
   size_t i, np = 0;
-  int rc, ok;
+  int rc;
 
   if (size < 27)
     return 0;
@@ -133,13 +133,9 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
         || ci.valid_before != sp.valid_before
         || !gf_slice_equals (ci.key_id, sp.key_id) || !gf_key_equal (ci.ca, ca))
       die ("fields not as asked");
-    ok = 0;
     for (i = 0; i < np; i++)
-      {
-        if (!gf_cert_principal_next (c, &pos, &n) || !gf_slice_equals (n, princ[i]))
-          die ("principals not as asked");
-        ok++;
-      }
+      if (!gf_cert_principal_next (c, &pos, &n) || !gf_slice_equals (n, princ[i]))
+        die ("principals not as asked");
     if (gf_cert_principal_next (c, &pos, &n))
       die ("more principals than asked");
     if (sp.type == GF_CERT_USER)

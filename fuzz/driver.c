@@ -76,10 +76,18 @@ static uintptr_t cov_prev;
 
 void __sanitizer_cov_trace_pc (void);
 
+/* The attribute that keeps a function out of the coverage instrumentation,
+   which the compilers spell differently.  */
+#ifdef __clang__
+# define NO_COVERAGE __attribute__ ((no_sanitize ("coverage")))
+#else
+# define NO_COVERAGE __attribute__ ((no_sanitize_coverage))
+#endif
+
 /* Called by instrumented code on entering each basic block.  Not itself
    instrumented.  The edge from the previous block to this one is hashed
    into the map.  */
-__attribute__ ((no_sanitize_coverage)) void
+NO_COVERAGE void
 __sanitizer_cov_trace_pc (void)
 {
   uintptr_t pc = (uintptr_t) __builtin_return_address (0) >> 1;

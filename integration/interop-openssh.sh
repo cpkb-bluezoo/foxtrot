@@ -46,14 +46,22 @@ dir=$(mktemp -d "${TMPDIR:-/tmp}/foxtrot-interop.XXXXXX") || exit 99
 sshd_pid=
 server_pid=
 agent_pid=
+echo_pid=
+fsl_pid=
+fwd_pid=
+target_pid=
 cleanup ()
 {
+  for p in $echo_pid $fsl_pid $fwd_pid $target_pid; do
+    kill "$p" 2>/dev/null
+  done
   [ -n "$agent_pid" ] && kill "$agent_pid" 2>/dev/null
   [ -n "$sshd_pid" ] && kill "$sshd_pid" 2>/dev/null
   [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null
   rm -rf "$dir"
 }
 trap cleanup EXIT HUP INT TERM
+. "$srcdir/interop-common.sh"
 
 fails=0
 fail ()
@@ -79,6 +87,7 @@ done
 $SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/stranger" || exit 99
 cat "$dir"/uk_*.pub > "$dir/authorized_keys"
 user=$(id -un)
+no_penalties=$(sshd_no_penalties "$dir/hk_ed25519")
 
 # ---------------------------------------------------------------------
 # foxtrot client against sshd
@@ -99,6 +108,7 @@ KbdInteractiveAuthentication no
 UsePAM no
 StrictModes no
 LogLevel ERROR
+$no_penalties
 Subsystem sftp internal-sftp
 EOT
 "$SSHD" -D -e -f "$dir/sshd_config" > "$dir/sshd.log" 2>&1 &
@@ -306,7 +316,7 @@ grep -q '^EXIT 3$' "$dir/client.out" && grep -q '^STDERR 5$' "$dir/client.out" \
 cli_exec --exec "head -c 5000000 /dev/zero"
 grep -q '^RECEIVED 5000000$' "$dir/client.out" || { fail "client download"; cat "$dir/client.out"; }
 cli_exec --exec "wc -c" --send 3000000
-grep -q '^OUT 3000000' "$dir/client.out" || { fail "client upload"; cat "$dir/client.out"; }
+grep -q '^OUT  *3000000' "$dir/client.out" || { fail "client upload"; cat "$dir/client.out"; }
 cli_exec --exec "head -c 8000000 /dev/zero" --rekey-bytes 1000000
 grep -q '^RECEIVED 8000000$' "$dir/client.out" && grep -q '^REKEYED' "$dir/client.out" \
   || { fail "client download with rekeys"; cat "$dir/client.out"; }
@@ -351,16 +361,22 @@ done
 grep -q '^HAS nothing@example.org 0$' "$dir/client.out" || fail "sftp: an extension nobody has was found"
 [ "$(grep -c '^RESULT [a-z]* 0$' "$dir/client.out")" = 20 ] || { fail "sftp extensions: results"; cat "$dir/client.out"; }
 [ ! -e "$x/a" ] && [ "$(cat "$x/b")" = "extension data" ] || fail "sftp: posix-rename did not replace"
-[ "$(stat -c %h "$x/b")" = 2 ] && [ "$(cat "$x/h")" = "extension data" ] || fail "sftp: hardlink"
-[ "$(stat -c %a "$x/b")" = 600 ] || fail "sftp: lsetstat"
+[ "$(ls -ld "$x/b" | awk '{print $2}')" = 2 ] && [ "$(cat "$x/h")" = "extension data" ] || fail "sftp: hardlink"
+ls -ld "$x/b" | grep -q '^-rw-------' || fail "sftp: lsetstat"
 cmp -s "$x/b" "$x/copy" || fail "sftp: copy-data"
-grep -q "^STATVFS bsize=.* frsize=$(stat -f -c %S "$x") .* namemax=$(stat -f -c %l "$x")\$" "$dir/client.out" \
+fs='frsize=.* namemax=.*'
+if command -v python3 >/dev/null 2>&1; then
+  fs=$(python3 -c 'import os, sys
+v = os.statvfs(sys.argv[1])
+print("frsize=%d .* namemax=%d" % (v.f_frsize, v.f_namemax))' "$x")
+fi
+grep -q "^STATVFS bsize=.* $fs\$" "$dir/client.out" \
   || { fail "sftp: statvfs"; cat "$dir/client.out"; }
 grep -q '^LIMITS packet=[1-9][0-9]* read=[1-9][0-9]* write=[1-9][0-9]* handles=[1-9]' "$dir/client.out" \
   || fail "sftp: limits"
-home=$(getent passwd "$user" | cut -d: -f6)
-[ -z "$home" ] || grep -q "^NAME $home\$" "$dir/client.out" || fail "sftp: expand-path of ~"
-grep -q '^IDNAMES root root$' "$dir/client.out" || fail "sftp: users-groups-by-id"
+home=$(eval echo "~$user")
+grep -q "^NAME $home\$" "$dir/client.out" || fail "sftp: expand-path of ~"
+grep -q "^IDNAMES root $(id -gn root)\$" "$dir/client.out" || fail "sftp: users-groups-by-id"
 # Failures are statuses.
 cli_exec --sftp "prename $x/nosuch $x/y; hardlink $x/nosuch $x/y; copydata $x/nosuch $x/y; statvfs $x/nosuch"
 [ "$(grep -c '^RESULT [a-z]* 2$' "$dir/client.out")" -ge 3 ] || { fail "sftp extension failures"; cat "$dir/client.out"; }
@@ -375,8 +391,10 @@ path = sys.argv[1]
 s = socket.socket(socket.AF_UNIX)
 s.bind(path)
 s.listen(1)
+s.settimeout(30)
 open(path + ".ready", "w").close()
 c, _ = s.accept()
+c.settimeout(30)
 while True:
     d = c.recv(4096)
     if not d:
@@ -519,6 +537,7 @@ KbdInteractiveAuthentication no
 UsePAM no
 StrictModes no
 LogLevel ERROR
+$no_penalties
 Subsystem sftp internal-sftp
 EOT
 "$SSHD" -D -e -f "$dir/sshd_config3" > "$dir/sshd3.log" 2>&1 &
@@ -657,7 +676,7 @@ run_ssh ()
   done
   # shellcheck disable=SC2086
   SSH_ASKPASS="$dir/askpass" SSH_ASKPASS_REQUIRE=force DISPLAY=none \
-  timeout 60 "$SSH" $sshopts -p "$sport" "$@" "$user@127.0.0.1" ${SSH_CMD:-true} \
+  "$TIMEOUT" 60 "$SSH" $sshopts -p "$sport" "$@" "$user@127.0.0.1" ${SSH_CMD:-true} \
     > "${SSH_OUT:-$dir/ssh.out}" 2> "$dir/ssh.err" < "${SSH_IN:-/dev/null}"
   cat "$dir/ssh.err" >> "$dir/ssh.out" 2>/dev/null
   sleep 0.3
@@ -824,7 +843,7 @@ SSH_CMD=cat SSH_IN="$dir/big.bin" SSH_OUT="$dir/big.out" run_ssh hk_ed25519 \
 cmp -s "$dir/big.bin" "$dir/big.out" || { fail "ssh cat roundtrip of 3 MB with rekeys"; ls -l "$dir/big.out"; cat "$dir/server.out"; }
 SSH_CMD="bytes 5000000" SSH_OUT="$dir/bytes.out" run_ssh hk_ed25519 \
   --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes -i "$dir/uk_ed25519"
-[ "$(wc -c < "$dir/bytes.out")" = 5000000 ] || fail "ssh bytes 5000000"
+[ "$(wc -c < "$dir/bytes.out" | tr -d ' ')" = 5000000 ] || fail "ssh bytes 5000000"
 # SFTP served by foxtrot to OpenSSH's sftp client, over a directory.
 mkdir "$dir/sroot" "$dir/local"
 echo "hello sftp" > "$dir/sroot/small.txt"
@@ -863,7 +882,7 @@ server_pid=$!
 i=0
 while [ $i -lt 30 ] && ! grep -q READY "$dir/server.out" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 # shellcheck disable=SC2086
-timeout 120 sftp $sshopts -o BatchMode=yes -i "$dir/uk_ed25519" -P "$sport" -b "$dir/batch" \
+"$TIMEOUT" 120 sftp $sshopts -o BatchMode=yes -i "$dir/uk_ed25519" -P "$sport" -b "$dir/batch" \
   "$user@127.0.0.1" > "$dir/sftp.out" 2>&1
 sleep 0.3
 kill "$server_pid" 2>/dev/null
@@ -892,7 +911,7 @@ if command -v scp >/dev/null 2>&1; then
   while [ $i -lt 30 ] && ! grep -q READY "$dir/server.out" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
   rm -f "$dir/local/scp.copy"
   # shellcheck disable=SC2086
-  timeout 60 scp -s $sshopts -o BatchMode=yes -i "$dir/uk_ed25519" -P "$sport" \
+  "$TIMEOUT" 60 scp -s $sshopts -o BatchMode=yes -i "$dir/uk_ed25519" -P "$sport" \
     "$user@127.0.0.1:~/small.txt" "$dir/local/scp.copy" > "$dir/scp.out" 2>&1
   sleep 0.3
   kill "$server_pid" 2>/dev/null
@@ -953,8 +972,10 @@ import socket, sys
 s = socket.socket(socket.AF_UNIX)
 s.bind(sys.argv[1])
 s.listen(1)
+s.settimeout(30)
 open(sys.argv[1] + ".ready", "w").close()
 c, _ = s.accept()
+c.settimeout(30)
 line = b""
 while not line.endswith(b"\n"):
     d = c.recv(4096)

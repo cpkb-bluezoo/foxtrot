@@ -18,18 +18,21 @@
 # <https://www.gnu.org/licenses/>.
 #
 # The build the CI workflow (.github/workflows/ci.yml) runs: foxtrot built
-# with gcc, warnings as errors, and its unit tests.  Build from the
-# repository root, so that the sources are in the context:
+# with gcc and GnuTLS, warnings as errors, and its unit tests.  Build from
+# the repository root, so that the sources are in the context:
 #
 #   docker build --target check -f ci/Dockerfile .
 
 # ---- Build: foxtrot, with gcc ----------------------------------------------
 FROM ubuntu:24.04 AS build
 
+# openssh-client is for ssh-keygen: without it "make check" skips the test of
+# the example programs.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
          autoconf autopoint automake build-essential ca-certificates curl \
-         bzip2 gettext libgnutls28-dev libtool pkg-config texinfo \
+         bzip2 gettext libgnutls28-dev libtool openssh-client pkg-config \
+         texinfo \
     && rm -rf /var/lib/apt/lists/*
 
 # foxtrot needs libgcrypt 1.12 or newer (the final ML-KEM), and that needs a
@@ -70,7 +73,7 @@ COPY . .
 # Warnings are errors: the tree is expected to build cleanly with gcc.
 ENV CC=gcc PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
 RUN ./autogen.sh \
-    && ./configure --without-gnutls \
+    && ./configure --with-gnutls \
     && make -j"$(nproc)" CFLAGS="-g -O2 -Werror"
 
 # ---- Check: the unit tests --------------------------------------------------
@@ -80,13 +83,13 @@ RUN make check -j"$(nproc)" CFLAGS="-g -O2 -Werror" \
     || (cat tests/test-suite.log; exit 1)
 
 # ---- Sanitize: the unit tests and the fuzz corpora, with ASan and UBSan -----
-# Also runs each fuzz target with mutation for a short time.  The build is
+# Also runs each fuzz target with mutation for 60 seconds.  The build is
 # separate from the one above because the sanitizers need their own flags.
 FROM build AS sanitize
 ENV SAN="-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
 ENV ASAN_OPTIONS=abort_on_error=1 LSAN_OPTIONS=suppressions=/src/fuzz/lsan.supp:print_suppressions=0
 RUN make distclean >/dev/null 2>&1; \
-    ./configure --without-gnutls CFLAGS="$SAN" LDFLAGS="-fsanitize=address,undefined" \
+    ./configure --with-gnutls CFLAGS="$SAN" LDFLAGS="-fsanitize=address,undefined" \
     && make -j"$(nproc)" check CFLAGS="$SAN" \
        || (cat tests/test-suite.log fuzz/test-suite.log; exit 1)
 # Coverage (for the mutation below) is for the library and the fuzz targets
@@ -97,6 +100,6 @@ RUN make -C src clean \
     && make -C fuzz clean \
     && make -j"$(nproc)" -C fuzz check TESTS= CFLAGS="$SAN -fsanitize-coverage=trace-pc"
 RUN cd fuzz && for t in $(ls corpus); do \
-      ./fuzz-$t -runs=100000000 -max_total_time=30 -seed=1 -save=/tmp/crash-$t.bin \
+      ./fuzz-$t -runs=100000000 -max_total_time=60 -seed=1 -save=/tmp/crash-$t.bin \
         corpus/$t || exit 1; \
     done

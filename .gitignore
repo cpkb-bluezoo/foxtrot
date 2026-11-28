@@ -117,3 +117,6 @@ Makefile
 
 # Local tooling
 /.claude/
+
+# Left by the test vector generators.
+__pycache__/

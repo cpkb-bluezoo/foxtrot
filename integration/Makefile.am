@@ -41,7 +41,8 @@ interop_sign_SOURCES = interop-sign.c
 check_PROGRAMS = $(INTEGRATION_PROGS)
 TESTS = $(INTEGRATION_TESTS)
 
-EXTRA_DIST = interop-openssh.sh interop-keyfiles.sh interop-certsign.sh
+EXTRA_DIST = interop-openssh.sh interop-keyfiles.sh interop-certsign.sh \
+  interop-common.sh
 
 ## The test scripts find the programs next to them.
 TESTS_ENVIRONMENT = srcdir=$(srcdir) builddir=$(builddir)

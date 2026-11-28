@@ -534,7 +534,7 @@ test_sign_flags (void)
     { "p256", GF_SIG_X509_ECDSA_NISTP256, -1 },
     { "rsa256", GF_SIG_X509_RSA2048_SHA256, -1 },
   };
-  uint8_t data[8] = "datadata", out[4096];
+  uint8_t data[8] = { 'd', 'a', 't', 'a', 'd', 'a', 't', 'a' }, out[4096];
   size_t i, j;
 
   CHECK_EQ (gf_sigalg_from_name ("ssh-rsa", 7), 0);

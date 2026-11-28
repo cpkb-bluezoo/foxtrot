@@ -37,7 +37,7 @@ EXTRA_DIST = tst-util.h tst-pair.h vectors-packet.h gen-packet-vectors.py \
   vectors-x509.h gen-x509-vectors.py \
   vectors-krl.h gen-krl-vectors.py \
   vectors-keyfmt.h gen-keyfmt-vectors.py \
-  vectors-agent.h gen-agent-vectors.py
+  vectors-agent.h gen-agent-vectors.py vecnotice.py
 
 # Calls libgcrypt's KEM interface directly to check the hybrid methods'
 # composition from outside.

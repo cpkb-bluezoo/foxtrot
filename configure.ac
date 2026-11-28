@@ -20,7 +20,7 @@ dnl <https://www.gnu.org/licenses/>.
 
 AC_PREREQ([2.71])
 AC_INIT([foxtrot], [0.0.1], [dog@gnu.org], [foxtrot],
-        [https://www.gnu.org/software/foxtrot/])
+        [https://github.com/cpkb-bluezoo/foxtrot])
 AC_CONFIG_SRCDIR([src/wire.c])
 AC_CONFIG_AUX_DIR([build-aux])
 AC_CONFIG_MACRO_DIRS([m4])
