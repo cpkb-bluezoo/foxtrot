@@ -3,7 +3,8 @@ The fuzz targets of foxtrot
 
 Each fuzz-NAME.c here is a fuzz target for one parser; driver.c runs them
 without libFuzzer, and HACKING says how to fuzz.  "make check" runs each
-target over its inputs in corpus/NAME.
+target over its inputs in corpus/NAME, and check-driver.sh, which checks that
+the driver makes new inputs when it mutates.
 
 Copying of the inputs
 ---------------------

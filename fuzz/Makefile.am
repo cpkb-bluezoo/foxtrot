@@ -36,9 +36,12 @@ FUZZ_TARGETS = fuzz-wire fuzz-ident fuzz-packet fuzz-kexinit fuzz-key \
   fuzz-keytext fuzz-keyfile fuzz-knownhosts fuzz-x509 fuzz-auth \
   fuzz-chans fuzz-sftp fuzz-conn fuzz-authkeys fuzz-krl fuzz-certsign fuzz-keyfmt fuzz-agent
 
-check_PROGRAMS = $(FUZZ_TARGETS)
-TESTS = $(FUZZ_TARGETS)
+## check-driver is not a target: check-driver.sh runs it to check driver.c.
+check_PROGRAMS = $(FUZZ_TARGETS) check-driver
+TESTS = $(FUZZ_TARGETS) check-driver.sh
 LOG_COMPILER = $(SHELL) $(srcdir)/run-corpus.sh
+TEST_EXTENSIONS = .sh
+SH_LOG_COMPILER = $(SHELL)
 
 fuzz_wire_SOURCES = fuzz-wire.c driver.c fuzz-common.h
 fuzz_ident_SOURCES = fuzz-ident.c driver.c fuzz-common.h
@@ -60,5 +63,7 @@ fuzz_krl_SOURCES = fuzz-krl.c driver.c fuzz-common.h
 fuzz_certsign_SOURCES = fuzz-certsign.c driver.c fuzz-common.h
 fuzz_keyfmt_SOURCES = fuzz-keyfmt.c driver.c fuzz-common.h
 fuzz_agent_SOURCES = fuzz-agent.c driver.c fuzz-common.h
+check_driver_SOURCES = check-driver.c driver.c fuzz-common.h
+check_driver_LDADD =
 
-EXTRA_DIST = README run-corpus.sh gen-seeds.py lsan.supp corpus
+EXTRA_DIST = README run-corpus.sh check-driver.sh gen-seeds.py lsan.supp corpus

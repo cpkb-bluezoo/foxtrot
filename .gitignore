@@ -75,6 +75,7 @@ Makefile
 !/fuzz/fuzz-*.c
 !/fuzz/fuzz-common.h
 /fuzz/fuzz-crash.bin
+/fuzz/check-driver
 /fuzz/out/
 
 # Made by "make dist" and "make distcheck"

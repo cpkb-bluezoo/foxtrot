@@ -389,7 +389,13 @@ main (int argc, char **argv)
       if (strncmp (argv[i], "-runs=", 6) == 0)
         runs = strtoull (argv[i] + 6, NULL, 10);
       else if (strncmp (argv[i], "-seed=", 6) == 0)
-        rng ^= strtoull (argv[i] + 6, NULL, 10) * 0x9e3779b97f4a7c15ull;
+        {
+          rng ^= strtoull (argv[i] + 6, NULL, 10) * 0x9e3779b97f4a7c15ull;
+          /* The generator never leaves zero, which is what -seed=1 would
+             make of it.  */
+          if (rng == 0)
+            rng = 0x2545f4914f6cdd1dull;
+        }
       else if (strncmp (argv[i], "-max_len=", 9) == 0)
         max_len = (size_t) strtoull (argv[i] + 9, NULL, 10);
       else if (strncmp (argv[i], "-max_total_time=", 16) == 0)
