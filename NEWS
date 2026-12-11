@@ -1,0 +1,48 @@
+foxtrot NEWS - history of user-visible changes.
+
+* Noteworthy changes in release 0.0.1 (2026-11-28) [alpha]
+
+** First release.  foxtrot is an SSH-2 engine that does no I/O: the application hands it the bytes it receives and writes those it is given back.  The API and ABI may still change.
+
+** Requires libgcrypt 1.12.4 or later, at build and at run time.  GnuTLS 3.8 or later is optional, for X.509 keys.
+
+** Transport (conn.h): negotiation, key exchange, rekeying, EXT_INFO and the service request.  Strict key exchange is required.
+
+** Key exchange: the post-quantum hybrids mlkem768x25519-sha256, sntrup761x25519-sha512, mlkem768nistp256-sha256 and mlkem1024nistp384-sha384, then curve25519-sha256 and ECDH on P-256 and P-384.
+
+** Ciphers: chacha20-poly1305, aes256-gcm and aes128-gcm.
+
+** Left out as insecure: SSH-1, CBC and CTR ciphers, separate MACs, SHA-1, finite-field Diffie-Hellman, ssh-rsa, DSA and compression.
+
+** User authentication, client and server: public key (also host-bound), password and keyboard-interactive.  A client's keys can be elsewhere (agent, token, HSM).
+
+** The connection protocol: channels with strict flow control, session requests, and TCP and Unix socket forwarding.
+
+** SFTP version 3, client and server, with OpenSSH's extensions: posix-rename, statvfs, fstatvfs, hardlink, fsync, lsetstat, limits, expand-path, copy-data and users-groups-by-id.
+
+** A session object (session.h) that combines these under one set of events.  A server's enforces what a user's certificate permits, and the restrictions the application passes to it from an authorized_keys line.
+
+** Keys: Ed25519, ECDSA P-256 and P-384, and RSA, as blobs, public key text and OpenSSH private key files, also passphrase-protected (the application supplies bcrypt-pbkdf).  FIDO security keys, for client and server; talking to the token is the application's.
+
+** Other key formats (keyfmt.h): RFC 4716, PEM and DER (SPKI, PKCS#8 also under PBES2, PKCS#1, SEC1), PuTTY format 3 and randomart.  The old PEM encryption, PBES1, SHA-1 key derivations and PuTTY formats 1 and 2 are refused.
+
+** OpenSSH user and host certificates: reading, checking and making them.
+
+** known_hosts files, with @cert-authority and @revoked; authorized_keys files and their options; OpenSSH key revocation lists.
+
+** The messages of the ssh-agent protocol, for a client (agent.h).
+
+** X.509 chains as keys (RFC 6187), validated against a trust store with CRLs and stapled OCSP responses.  Not tested against any other SSH implementation.
+
+** Example programs: ssh-run, sftp-get, ssh-serve, keyinfo, krl-check and cert-sign.
+
+** Man pages foxtrot(7) and foxtrot_NAME(3) for every public header, and a Texinfo manual.
+
+-----
+
+Copyright (C) 2026 Chris Burdess <dog@gnu.org>
+
+Copying and distribution of this file, with or without modification,
+are permitted in any medium without royalty provided the copyright
+notice and this notice are preserved.  This file is offered as-is,
+without any warranty.

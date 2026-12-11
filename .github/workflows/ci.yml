@@ -1,0 +1,74 @@
+# Copyright (C) 2026 Chris Burdess <dog@gnu.org>
+#
+# This file is part of foxtrot.
+#
+# foxtrot is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# foxtrot is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public
+# License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
+name: CI
+
+# Builds foxtrot with gcc and GnuTLS, warnings as errors, and runs "make
+# check", the unit tests, in the "check" stage of ci/Dockerfile.  The
+# Dockerfile also builds the libgcrypt that foxtrot needs and Ubuntu 24.04
+# does not have.  A second job runs the unit tests and the fuzz corpora under
+# AddressSanitizer and UndefinedBehaviorSanitizer, and fuzzes each target for
+# 60 seconds.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests (gcc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The layers that build libgpg-error and libgcrypt do not change from
+      # one push to the next, so they come from the Actions cache.
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build and run make check with gcc
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ci/Dockerfile
+          target: check
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  sanitize:
+    name: Sanitizers and fuzz corpora (gcc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Run the tests and a short fuzz under ASan and UBSan
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ci/Dockerfile
+          target: sanitize
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
