@@ -27,13 +27,6 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
-#ifdef HAVE_GNUTLS
-# include <gnutls/gnutls.h>
-# include <gnutls/x509.h>
-# include <gnutls/abstract.h>
-# include <gnutls/ocsp.h>
-#endif
-
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/policy.h>
@@ -103,87 +96,45 @@ gf_x509_ocsp_response (const gf_key *k, size_t i, const uint8_t **der,
 #define OID_SSH_CLIENT "1.3.6.1.5.5.7.3.21"
 
 static int
-import_crt (gnutls_x509_crt_t *crt, const uint8_t *der, size_t len)
+load_cert (gfb_cert **out, const uint8_t *der, size_t len)
 {
-  gnutls_datum_t d;
-
-  if (len == 0 || len > MAX_DER || gnutls_x509_crt_init (crt) != 0)
+  if (len == 0 || len > MAX_DER)
     return GF_ERR_ENCODING;
-  d.data = (unsigned char *) (uintptr_t) der;
-  d.size = (unsigned) len;
-  if (gnutls_x509_crt_import (*crt, &d, GNUTLS_X509_FMT_DER) != 0)
-    {
-      gnutls_x509_crt_deinit (*crt);
-      *crt = NULL;
-      return GF_ERR_ENCODING;
-    }
-  return GF_OK;
-}
-
-/* Left-pad N bytes of V to WIDTH.  */
-static int
-put_padded (const gnutls_datum_t *v, size_t width, uint8_t *tmp)
-{
-  const uint8_t *p = v->data;
-  size_t n = v->size;
-
-  while (n > width && *p == 0)
-    p++, n--;
-  if (n > width)
-    return 0;
-  memset (tmp, 0, width - n);
-  memcpy (tmp + width - n, p, n);
-  return 1;
+  return gfb_cert_new (out, der, len);
 }
 
 /* The plain SSH public key blob of the key in CRT, for the algorithm ALG.  */
 static int
-plain_blob (gnutls_x509_crt_t crt, enum gf_sigalg alg, uint8_t *buf, size_t cap,
+plain_blob (const gfb_cert *crt, enum gf_sigalg alg, uint8_t *buf, size_t cap,
             size_t *outlen)
 {
+  struct gfb_parts pp;
+  enum gf_keytype type, want;
+  uint8_t parts[MAX_DER];	/* Nothing in a certificate is longer.  */
   gf_writer w;
-  unsigned bits = 0;
-  int pk = gnutls_x509_crt_get_pk_algorithm (crt, &bits);
+  int rc;
 
+  want = alg == GF_SIG_X509_RSA2048_SHA256 ? GF_KEY_RSA
+    : alg == GF_SIG_X509_ECDSA_NISTP256 ? GF_KEY_ECDSA_P256
+    : GF_KEY_ECDSA_P384;
+  rc = gfb_cert_public (crt, &type, &pp, parts, sizeof parts);
+  if (rc != GF_OK)
+    return rc;
+  if (type != want)
+    return GF_ERR_UNSUPPORTED;
   gf_writer_init (&w, buf, cap);
-  if (alg == GF_SIG_X509_RSA2048_SHA256)
+  if (type == GF_KEY_RSA)
     {
-      gnutls_datum_t m, e;
-
-      if (pk != GNUTLS_PK_RSA || gnutls_x509_crt_get_pk_rsa_raw (crt, &m, &e) != 0)
-        return GF_ERR_UNSUPPORTED;
       gf_wr_cstring (&w, "ssh-rsa");
-      gf_wr_mpint (&w, e.data, e.size);
-      gf_wr_mpint (&w, m.data, m.size);
-      gnutls_free (m.data);
-      gnutls_free (e.data);
+      gf_wr_mpint (&w, pp.e.data, pp.e.len);
+      gf_wr_mpint (&w, pp.n.data, pp.n.len);
     }
   else
     {
-      gnutls_ecc_curve_t curve;
-      gnutls_datum_t x, y;
-      size_t width = alg == GF_SIG_X509_ECDSA_NISTP256 ? 32 : 48;
-      uint8_t pt[1 + 2 * 48];
-      int rc = GF_OK;
-
-      if (pk != GNUTLS_PK_ECDSA
-          || gnutls_x509_crt_get_pk_ecc_raw (crt, &curve, &x, &y) != 0)
-        return GF_ERR_UNSUPPORTED;
-      if (curve != (alg == GF_SIG_X509_ECDSA_NISTP256
-                    ? GNUTLS_ECC_CURVE_SECP256R1 : GNUTLS_ECC_CURVE_SECP384R1))
-        rc = GF_ERR_UNSUPPORTED;
-      else if (!put_padded (&x, width, pt + 1)
-               || !put_padded (&y, width, pt + 1 + width))
-        rc = GF_ERR_ENCODING;
-      gnutls_free (x.data);
-      gnutls_free (y.data);
-      if (rc != GF_OK)
-        return rc;
-      pt[0] = 4;
-      gf_wr_cstring (&w, alg == GF_SIG_X509_ECDSA_NISTP256
+      gf_wr_cstring (&w, type == GF_KEY_ECDSA_P256
                      ? "ecdsa-sha2-nistp256" : "ecdsa-sha2-nistp384");
-      gf_wr_cstring (&w, alg == GF_SIG_X509_ECDSA_NISTP256 ? "nistp256" : "nistp384");
-      gf_wr_string (&w, pt, 1 + 2 * width);
+      gf_wr_cstring (&w, type == GF_KEY_ECDSA_P256 ? "nistp256" : "nistp384");
+      gf_wr_string (&w, pp.point.data, pp.point.len);
     }
   if (gf_wr_status (&w) != GF_OK)
     return GF_ERR_ENCODING;
@@ -199,7 +150,7 @@ gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len, gf_slice name)
   uint32_t count, ocsp, i;
   enum gf_sigalg alg = gf_sigalg_from_name ((const char *) name.data, name.len);
   struct gf_x509 *x = NULL;
-  gnutls_x509_crt_t crt = NULL;
+  gfb_cert *crt = NULL;
   uint8_t plain[1024];
   size_t plen = 0;
   gf_key *k = NULL;
@@ -220,17 +171,18 @@ gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len, gf_slice name)
     return GF_ERR_NOMEM;
   for (i = 0; i < count; i++)
     {
-      gnutls_x509_crt_t c = NULL;
+      gfb_cert *c = NULL;
 
       if (gf_rd_string (&r, &der) != GF_OK)
         goto bad_encoding;
       /* Every certificate must be one.  */
-      if (import_crt (&c, der.data, der.len) != GF_OK)
-        goto bad_encoding;
+      rc = load_cert (&c, der.data, der.len);
+      if (rc != GF_OK)
+        goto fail;
       if (i == 0)
         crt = c;
       else
-        gnutls_x509_crt_deinit (c);
+        gfb_cert_free (c);
       x->der[i] = malloc (der.len);
       if (x->der[i] == NULL)
         {
@@ -282,15 +234,14 @@ gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len, gf_slice name)
   k->blob = copy;
   k->bloblen = len;
   k->x509 = x;
-  gnutls_x509_crt_deinit (crt);
+  gfb_cert_free (crt);
   *out = k;
   return GF_OK;
 
 bad_encoding:
   rc = GF_ERR_ENCODING;
 fail:
-  if (crt)
-    gnutls_x509_crt_deinit (crt);
+  gfb_cert_free (crt);
   gf_key_free (k);
   gfi_x509_free (x);
   return rc;
@@ -391,9 +342,7 @@ gf_key_with_x509_ocsp (const gf_key *key, const uint8_t *const *certs,
 
 struct gf_x509_trust
 {
-  gnutls_x509_trust_list_t list;
-  gnutls_x509_crt_t *cas;
-  size_t nca;
+  gfb_trust *store;
   int require_ocsp;
 };
 
@@ -408,16 +357,18 @@ int
 gf_x509_trust_new (gf_x509_trust **out)
 {
   gf_x509_trust *t;
+  int rc;
 
   if (out == NULL)
     return GF_ERR_INVAL;
   t = calloc (1, sizeof *t);
   if (t == NULL)
     return GF_ERR_NOMEM;
-  if (gnutls_x509_trust_list_init (&t->list, 0) != 0)
+  rc = gfb_trust_new (&t->store);
+  if (rc != GF_OK)
     {
       free (t);
-      return GF_ERR_CRYPTO;
+      return rc;
     }
   *out = t;
   return GF_OK;
@@ -426,105 +377,49 @@ gf_x509_trust_new (gf_x509_trust **out)
 void
 gf_x509_trust_free (gf_x509_trust *t)
 {
-  size_t i;
-
   if (t == NULL)
     return;
-  for (i = 0; i < t->nca; i++)
-    gnutls_x509_crt_deinit (t->cas[i]);
-  free (t->cas);
-  gnutls_x509_trust_list_deinit (t->list, 1);
+  gfb_trust_free (t->store);
   free (t);
 }
 
 int
 gf_x509_trust_add_ca (gf_x509_trust *t, const uint8_t *der, size_t len)
 {
-  gnutls_x509_crt_t c = NULL, c2 = NULL, *p;
-  int rc;
-
   if (t == NULL || der == NULL)
     return GF_ERR_INVAL;
-  rc = import_crt (&c, der, len);
-  if (rc != GF_OK)
-    return rc;
-  /* The list owns the certificate it is given; we keep one of our own for
-     the dates of the CA.  */
-  rc = import_crt (&c2, der, len);
-  if (rc != GF_OK)
-    {
-      gnutls_x509_crt_deinit (c);
-      return rc;
-    }
-  p = realloc (t->cas, (t->nca + 1) * sizeof *p);
-  if (p == NULL)
-    {
-      gnutls_x509_crt_deinit (c);
-      gnutls_x509_crt_deinit (c2);
-      return GF_ERR_NOMEM;
-    }
-  t->cas = p;
-  if (gnutls_x509_trust_list_add_cas (t->list, &c, 1, 0) != 1)
-    {
-      gnutls_x509_crt_deinit (c);
-      gnutls_x509_crt_deinit (c2);
-      return GF_ERR_CRYPTO;
-    }
-  t->cas[t->nca++] = c2;
-  return GF_OK;
+  if (len == 0 || len > MAX_DER)
+    return GF_ERR_ENCODING;
+  return gfb_trust_add_ca (t->store, der, len);
 }
 
 int
 gf_x509_trust_add_crl (gf_x509_trust *t, const uint8_t *der, size_t len)
 {
-  gnutls_x509_crl_t crl;
-  gnutls_datum_t d;
-  int r;
-
   if (t == NULL || der == NULL || len == 0 || len > 1048576)
     return GF_ERR_INVAL;
-  if (gnutls_x509_crl_init (&crl) != 0)
-    return GF_ERR_NOMEM;
-  d.data = (unsigned char *) (uintptr_t) der;
-  d.size = (unsigned) len;
-  if (gnutls_x509_crl_import (crl, &d, GNUTLS_X509_FMT_DER) != 0)
-    {
-      gnutls_x509_crl_deinit (crl);
-      return GF_ERR_ENCODING;
-    }
-  /* The list takes the CRL on success, after checking who signed it.  */
-  r = gnutls_x509_trust_list_add_crls (t->list, &crl, 1,
-                                       GNUTLS_TL_VERIFY_CRL, 0);
-  if (r != 1)
-    {
-      gnutls_x509_crl_deinit (crl);
-      return GF_ERR_HOSTKEY;
-    }
-  return GF_OK;
+  return gfb_trust_add_crl (t->store, der, len);
 }
 
 static int
-in_dates (gnutls_x509_crt_t c, uint64_t now, const char **why)
+in_dates (const gfb_cert *c, uint64_t now, const char **why)
 {
-  time_t act = gnutls_x509_crt_get_activation_time (c);
-  time_t exp = gnutls_x509_crt_get_expiration_time (c);
+  int64_t from, until;
 
-  if (act == (time_t) -1 || exp == (time_t) -1)
+  if (gfb_cert_dates (c, &from, &until) != GF_OK)
     {
       *why = _("unreadable validity");
       return 0;
     }
-  if (act > 0 && now < (uint64_t) act)
+  if (from > 0 && now < (uint64_t) from)
     {
       *why = _("not yet valid");
       return 0;
     }
-  /* GnuTLS returns a date before the epoch as a negative time_t.  Casting
-     that to uint64_t makes it look far in the future, so a certificate
-     that expired in 1969 would never expire.  -1 was rejected above;
-     (time_t) -2 is "no well-defined expiration".  */
-  if (exp != GNUTLS_X509_NO_WELL_DEFINED_EXPIRATION
-      && (exp < 0 || now >= (uint64_t) exp))
+  /* A date before the epoch is a negative number.  Casting that to uint64_t
+     makes it look far in the future, so a certificate that expired in 1969
+     would never expire.  */
+  if (until != GFB_NO_EXPIRY && (until < 0 || now >= (uint64_t) until))
     {
       *why = _("expired");
       return 0;
@@ -573,7 +468,7 @@ dns_match (const char *pat, const char *host)
 }
 
 static int
-name_matches (gnutls_x509_crt_t crt, const char *name)
+name_matches (const gfb_cert *crt, const char *name)
 {
   unsigned char addr[16];
   int is4 = inet_pton (AF_INET, name, addr) == 1;
@@ -582,22 +477,20 @@ name_matches (gnutls_x509_crt_t crt, const char *name)
 
   for (i = 0;; i++)
     {
-      char buf[512];
-      size_t sz = sizeof buf;
-      unsigned int crit;
-      int t = gnutls_x509_crt_get_subject_alt_name2 (crt, i, buf, &sz,
-                                                     NULL, &crit);
+      char buf[513];
+      size_t sz = 0;
+      int kind = 0;
+      enum gfb_next r = gfb_cert_san (crt, i, &kind, buf, sizeof buf - 1, &sz);
 
-      if (t < 0)
-        {
-          if (t == GNUTLS_E_SHORT_MEMORY_BUFFER)
-            continue;
-          break;
-        }
-      if (t == GNUTLS_SAN_DNSNAME && !is4 && !is6 && sz > 0
+      if (r == GFB_NEXT_END)
+        break;
+      if (r == GFB_NEXT_TOO_LONG)
+        continue;
+      buf[sz] = '\0';
+      if (kind == GF_X509_SAN_DNS && !is4 && !is6 && sz > 0
           && strlen (buf) == sz && dns_match (buf, name))
         return 1;
-      if (t == GNUTLS_SAN_IPADDRESS
+      if (kind == GF_X509_SAN_IP
           && ((is4 && sz == 4) || (is6 && sz == 16))
           && memcmp (buf, addr, sz) == 0)
         return 1;
@@ -610,165 +503,27 @@ name_matches (gnutls_x509_crt_t crt, const char *name)
 /* A response with no nextUpdate is good for this long after thisUpdate.  */
 #define OCSP_NO_NEXT_SECONDS (7u * 24 * 3600)
 
-/* The header of the DER element at POS: its tag, header size and content
-   length, if it fits in the N bytes.  */
+/* Whether RESP is signed for ISSUER by someone who is in date.  The issuer
+   itself had its dates checked with the chain's.  */
 static int
-der_header (const uint8_t *p, size_t n, size_t pos, uint8_t *tag, size_t *hdr,
-            size_t *len)
+signed_for (const gfb_ocsp *resp, const gfb_cert *issuer, uint64_t now)
 {
-  size_t l, nb, j;
-
-  if (pos + 2 > n)
-    return 0;
-  *tag = p[pos];
-  if (p[pos + 1] < 0x80)
-    {
-      l = p[pos + 1];
-      *hdr = 2;
-    }
-  else
-    {
-      nb = p[pos + 1] & 0x7f;
-      if (nb == 0 || nb > 3 || pos + 2 + nb > n)
-        return 0;
-      for (l = 0, j = 0; j < nb; j++)
-        l = l << 8 | p[pos + 2 + j];
-      *hdr = 2 + nb;
-    }
-  *len = l;
-  return pos + *hdr + l <= n;
-}
-
-/* SHA-1 of the subjectPublicKey bits of CRT (the contents of the BIT STRING
-   in its SubjectPublicKeyInfo), which is what an OCSP response's KeyHash
-   responder identifier is (RFC 6960 section 4.2.2.3).  GnuTLS has a key
-   identifier of its own that is not this one.  The hash only names a
-   responder, which the signature then has to prove; nothing rests on it,
-   and with the known_hosts names it is one of two places SHA-1 appears.
-   Returns 1 and 20 bytes in OUT.  */
-static int
-key_hash (gnutls_x509_crt_t crt, unsigned char out[20])
-{
-  gnutls_pubkey_t pk;
-  gnutls_datum_t spki = { NULL, 0 };
-  const uint8_t *p;
-  size_t n, pos, hdr, len;
-  uint8_t tag;
-  int ok = 0;
-
-  if (gnutls_pubkey_init (&pk) != 0)
-    return 0;
-  if (gnutls_pubkey_import_x509 (pk, crt, 0) != 0
-      || gnutls_pubkey_export2 (pk, GNUTLS_X509_FMT_DER, &spki) != 0)
-    {
-      gnutls_pubkey_deinit (pk);
-      return 0;
-    }
-  p = spki.data;
-  n = spki.size;
-  /* SEQUENCE { SEQUENCE { algorithm }, BIT STRING { unused bits, key } }.  */
-  if (!der_header (p, n, 0, &tag, &hdr, &len) || tag != 0x30)
-    goto done;
-  pos = hdr;
-  if (!der_header (p, n, pos, &tag, &hdr, &len) || tag != 0x30)
-    goto done;
-  pos += hdr + len;
-  if (!der_header (p, n, pos, &tag, &hdr, &len) || tag != 0x03 || len < 2
-      || p[pos + hdr] != 0)
-    goto done;
-  ok = gfb_sha1 (p + pos + hdr + 1, len - 1, out) == GF_OK;
-done:
-  gnutls_free (spki.data);
-  gnutls_pubkey_deinit (pk);
-  return ok;
-}
-
-/* Who signed RESP: the issuer itself, or a responder certificate that came
-   in the response, which then has to be in its dates.  GnuTLS has checked
-   the signature and that the signer was the issuer's or its delegate; the
-   dates are ours to check.  */
-static int
-responder_in_dates (gnutls_ocsp_resp_t resp, gnutls_x509_crt_t issuer,
-                    uint64_t now)
-{
-  gnutls_x509_crt_t *certs = NULL;
-  size_t ncerts = 0, i;
-  gnutls_datum_t kid = { NULL, 0 }, dn = { NULL, 0 };
-  unsigned char ik[20], ck[20];
-  int by_key = gnutls_ocsp_resp_get_responder_raw_id (resp, GNUTLS_OCSP_RESP_ID_KEY,
-                                                      &kid) == 0;
-  int ok = 0, decided = 0;
+  gfb_cert *signer = NULL;
   const char *unused;
+  int ok;
 
-  if (!by_key
-      && gnutls_ocsp_resp_get_responder_raw_id (resp, GNUTLS_OCSP_RESP_ID_DN,
-                                                &dn) != 0)
+  if (gfb_ocsp_verify (resp, issuer, &signer) != GF_OK)
     return 0;
-  /* Signed by the issuer itself: its dates were checked with the chain's. */
-  if (by_key)
-    {
-      if (kid.size == 20 && key_hash (issuer, ik)
-          && memcmp (ik, kid.data, 20) == 0)
-        {
-          gnutls_free (kid.data);
-          return 1;
-        }
-    }
-  else
-    {
-      gnutls_datum_t idn = { NULL, 0 };
-      int same = gnutls_x509_crt_get_raw_dn (issuer, &idn) == 0
-        && idn.size == dn.size && memcmp (idn.data, dn.data, dn.size) == 0;
-
-      gnutls_free (idn.data);
-      if (same)
-        {
-          gnutls_free (dn.data);
-          return 1;
-        }
-    }
-  if (gnutls_ocsp_resp_get_certs (resp, &certs, &ncerts) != 0)
-    {
-      gnutls_free (kid.data);
-      gnutls_free (dn.data);
-      return 0;
-    }
-  for (i = 0; i < ncerts && !decided; i++)
-    {
-      int same = 0;
-
-      if (by_key)
-        {
-          same = kid.size == 20 && key_hash (certs[i], ck)
-            && memcmp (ck, kid.data, 20) == 0;
-        }
-      else
-        {
-          gnutls_datum_t cdn = { NULL, 0 };
-
-          same = gnutls_x509_crt_get_raw_dn (certs[i], &cdn) == 0
-            && cdn.size == dn.size && memcmp (cdn.data, dn.data, dn.size) == 0;
-          gnutls_free (cdn.data);
-        }
-      if (same)
-        {
-          decided = 1;
-          ok = in_dates (certs[i], now, &unused);
-        }
-    }
-  for (i = 0; i < ncerts; i++)
-    gnutls_x509_crt_deinit (certs[i]);
-  gnutls_free (certs);
-  gnutls_free (kid.data);
-  gnutls_free (dn.data);
-  return ok;			/* A signer we could not find is no signer.  */
+  ok = signer == NULL || in_dates (signer, now, &unused);
+  gfb_cert_free (signer);
+  return ok;
 }
 
 /* The stapled responses of KEY against the chain CRT[0..N-1], whose last
    certificate was issued by CA.  Sets *WHY if the chain fails.  */
 static int
-check_ocsp (const gf_x509_trust *t, const gf_key *key, gnutls_x509_crt_t *crt,
-            size_t n, gnutls_x509_crt_t ca, uint64_t now, const char **why)
+check_ocsp (const gf_x509_trust *t, const gf_key *key, gfb_cert *const *crt,
+            size_t n, const gfb_cert *ca, uint64_t now, const char **why)
 {
   size_t r, i;
   int leaf_good = 0;
@@ -776,75 +531,46 @@ check_ocsp (const gf_x509_trust *t, const gf_key *key, gnutls_x509_crt_t *crt,
 
   for (r = 0; r < key->x509->nocsp; r++)
     {
-      gnutls_ocsp_resp_t resp;
-      gnutls_datum_t d;
+      gfb_ocsp *resp = NULL;
+      struct gfb_ocsp_single one;
 
-      d.data = key->x509->ocsp[r];
-      d.size = (unsigned) key->x509->ocsplen[r];
-      if (gnutls_ocsp_resp_init (&resp) != 0)
+      if (gfb_ocsp_new (&resp, key->x509->ocsp[r], key->x509->ocsplen[r])
+          != GF_OK)
         {
           *why = _("bad OCSP response");
           return 0;
         }
-      if (gnutls_ocsp_resp_import (resp, &d) != 0
-          || gnutls_ocsp_resp_get_status (resp) != GNUTLS_OCSP_RESP_SUCCESSFUL)
-        {
-          gnutls_ocsp_resp_deinit (resp);
-          *why = _("bad OCSP response");
-          return 0;
-        }
-      for (idx = 0; idx < 64; idx++)
-        {
-          unsigned int cstatus = 0, reason = 0;
-          time_t this_u = 0, next_u = 0, revoked_at = 0;
+      for (idx = 0; idx < 64 && gfb_ocsp_single (resp, idx, &one); idx++)
+        for (i = 0; i < n; i++)
+          {
+            const gfb_cert *issuer = i + 1 < n ? crt[i + 1] : ca;
+            const char *bad = NULL;
 
-          /* (3.8 leaves the times out unless it is asked for them all.)  */
-          if (gnutls_ocsp_resp_get_single (resp, idx, NULL, NULL, NULL, NULL,
-                                           &cstatus, &this_u, &next_u,
-                                           &revoked_at, &reason) < 0)
-            break;
-          for (i = 0; i < n; i++)
-            {
-              unsigned int v = 0;
-              gnutls_x509_crt_t issuer = i + 1 < n ? crt[i + 1] : ca;
-
-              if (gnutls_ocsp_resp_check_crt (resp, idx, crt[i]) != 0)
-                continue;
-              /* It is about this certificate: it has to be right.  */
-              if (gnutls_ocsp_resp_verify_direct (resp, issuer, &v,
-                                                  GNUTLS_VERIFY_DISABLE_TIME_CHECKS) != 0
-                  || v != 0 || !responder_in_dates (resp, issuer, now))
-                {
-                  gnutls_ocsp_resp_deinit (resp);
-                  *why = _("bad OCSP response");
-                  return 0;
-                }
-              if (this_u <= 0 || now < (uint64_t) this_u
-                  || (next_u != (time_t) -1 && next_u > 0
-                      ? now >= (uint64_t) next_u
-                      : now >= (uint64_t) this_u + OCSP_NO_NEXT_SECONDS))
-                {
-                  gnutls_ocsp_resp_deinit (resp);
-                  *why = _("stale OCSP response");
-                  return 0;
-                }
-              if (cstatus == GNUTLS_OCSP_CERT_REVOKED)
-                {
-                  gnutls_ocsp_resp_deinit (resp);
-                  *why = _("revoked");
-                  return 0;
-                }
-              if (cstatus != GNUTLS_OCSP_CERT_GOOD)
-                {
-                  gnutls_ocsp_resp_deinit (resp);
-                  *why = _("OCSP status unknown");
-                  return 0;
-                }
-              if (i == 0)
-                leaf_good = 1;
-            }
-        }
-      gnutls_ocsp_resp_deinit (resp);
+            if (!gfb_ocsp_covers (resp, idx, crt[i]))
+              continue;
+            /* It is about this certificate: it has to be right.  */
+            if (!signed_for (resp, issuer, now))
+              bad = _("bad OCSP response");
+            else if (one.this_update <= 0 || now < (uint64_t) one.this_update
+                     || (one.next_update > 0
+                         ? now >= (uint64_t) one.next_update
+                         : now >= (uint64_t) one.this_update
+                                  + OCSP_NO_NEXT_SECONDS))
+              bad = _("stale OCSP response");
+            else if (one.status == GFB_CERT_REVOKED)
+              bad = _("revoked");
+            else if (one.status != GFB_CERT_GOOD)
+              bad = _("OCSP status unknown");
+            if (bad != NULL)
+              {
+                gfb_ocsp_free (resp);
+                *why = bad;
+                return 0;
+              }
+            if (i == 0)
+              leaf_good = 1;
+          }
+      gfb_ocsp_free (resp);
     }
   if (t->require_ocsp && !leaf_good)
     {
@@ -858,15 +584,12 @@ int
 gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
                 const char *name, uint64_t now, const char **why)
 {
-  gnutls_x509_crt_t crt[GFI_X509_MAX_CHAIN];
+  gfb_cert *crt[GFI_X509_MAX_CHAIN];
   size_t n = 0, i;
   const char *w = NULL;
-  unsigned int status = 0;
-  gnutls_typed_vdata_st vd;
-  char oid[32];
+  enum gfb_chain verdict = GFB_CHAIN_UNTRUSTED;
+  const char *oid;
   int r = GF_ERR_HOSTKEY, ok = 0;
-  unsigned int ku;
-  unsigned int crit;
 
   if (why)
     *why = NULL;
@@ -875,7 +598,7 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
     return GF_ERR_INVAL;
   for (i = 0; i < key->x509->n; i++)
     {
-      if (import_crt (&crt[i], key->x509->der[i], key->x509->len[i]) != GF_OK)
+      if (load_cert (&crt[i], key->x509->der[i], key->x509->len[i]) != GF_OK)
         {
           w = _("unreadable certificate");
           goto out;
@@ -887,60 +610,40 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
   for (i = 0; i < n; i++)
     if (!in_dates (crt[i], now, &w))
       goto out;
-  vd.type = GNUTLS_DT_KEY_PURPOSE_OID;
-  snprintf (oid, sizeof oid, "%s", purpose == GF_X509_SERVER ? OID_SSH_SERVER
-                                                            : OID_SSH_CLIENT);
-  vd.data = (unsigned char *) oid;
-  vd.size = (unsigned) strlen (oid);
-  if (gnutls_x509_trust_list_verify_crt2 (t->list, crt, (unsigned) n, &vd, 1,
-        GNUTLS_VERIFY_DISABLE_TIME_CHECKS | GNUTLS_VERIFY_DO_NOT_ALLOW_UNSORTED_CHAIN
-        | GNUTLS_PROFILE_TO_VFLAGS (GNUTLS_PROFILE_MEDIUM),
-        &status, NULL) != 0)
+  oid = purpose == GF_X509_SERVER ? OID_SSH_SERVER : OID_SSH_CLIENT;
+  if (gfb_trust_verify_chain (t->store, crt, n, oid, &verdict) != GF_OK)
     {
       w = _("chain could not be checked");
       goto out;
     }
-  if (status != 0)
+  if (verdict != GFB_CHAIN_OK)
     {
-      if (status & GNUTLS_CERT_REVOKED)
+      if (verdict == GFB_CHAIN_REVOKED)
         w = _("revoked");
-      else if (status & GNUTLS_CERT_PURPOSE_MISMATCH)
+      else if (verdict == GFB_CHAIN_PURPOSE)
         w = _("not for this purpose");
-      else if (status & GNUTLS_CERT_INSECURE_ALGORITHM)
+      else if (verdict == GFB_CHAIN_INSECURE)
         w = _("weak algorithm");
-      else if (status & GNUTLS_CERT_SIGNER_NOT_FOUND)
+      else if (verdict == GFB_CHAIN_UNKNOWN_SIGNER)
         w = _("unknown signer");
-      else if (status & GNUTLS_CERT_SIGNER_NOT_CA)
+      else if (verdict == GFB_CHAIN_NOT_CA)
         w = _("signer is not a CA");
       else
         w = _("chain not trusted");
       goto out;
     }
   /* The CA's dates: some CA in the store that issued the last certificate
-     and is itself in its dates.  (GnuTLS found the chain trusted; time was
+     and is itself in its dates.  (The chain was found trusted; time was
      left to us.)  */
   {
-    int found = 0;
     const char *cw = _("no valid CA");
-    gnutls_x509_crt_t ca = NULL;
+    const gfb_cert *ca;
+    size_t pos = 0;
 
-    for (i = 0; i < t->nca && !found; i++)
-      {
-        unsigned int st = 0;
-
-        if (gnutls_x509_crt_check_issuer (crt[n - 1], t->cas[i]) <= 0)
-          continue;
-        if (gnutls_x509_crt_verify (crt[n - 1], &t->cas[i], 1,
-                                    GNUTLS_VERIFY_DISABLE_TIME_CHECKS, &st) != 0
-            || st != 0)
-          continue;
-        if (in_dates (t->cas[i], now, &cw))
-          {
-            found = 1;
-            ca = t->cas[i];
-          }
-      }
-    if (!found)
+    do
+      ca = gfb_trust_issuer (t->store, crt[n - 1], &pos);
+    while (ca != NULL && !in_dates (ca, now, &cw));
+    if (ca == NULL)
       {
         w = cw;
         goto out;
@@ -950,7 +653,7 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
       goto out;
   }
   /* The end certificate's own purposes, if it lists any, must name this one:
-     GnuTLS lets "any" pass for everything, and here it does not.  */
+     a library may let "any" pass for everything, and here it does not.  */
   {
     int have = 0, mine = 0;
     unsigned idx;
@@ -958,22 +661,14 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
     for (idx = 0;; idx++)
       {
         char eoid[64];
-        size_t osz = sizeof eoid;
-        unsigned int c2;
-        int er = gnutls_x509_crt_get_key_purpose_oid (crt[0], (int) idx, eoid,
-                                                      &osz, &c2);
+        enum gfb_next er = gfb_cert_purpose (crt[0], idx, eoid, sizeof eoid);
 
-        if (er == GNUTLS_E_SHORT_MEMORY_BUFFER)
-          {
-            /* One too long to be any we know: it counts, and the list goes
-               on after it.  */
-            have = 1;
-            continue;
-          }
-        if (er < 0)
+        if (er == GFB_NEXT_END)
           break;
+        /* One too long to be any we know counts too, and the list goes on
+           after it.  */
         have = 1;
-        if (strcmp (eoid, oid) == 0)
+        if (er == GFB_NEXT_OK && strcmp (eoid, oid) == 0)
           mine = 1;
       }
     if (have && !mine)
@@ -983,8 +678,7 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
       }
   }
   /* The key may sign, if it says what it may do.  */
-  if (gnutls_x509_crt_get_key_usage (crt[0], &ku, &crit) >= 0
-      && !(ku & GNUTLS_KEY_DIGITAL_SIGNATURE))
+  if (!gfb_cert_may_sign (crt[0]))
     {
       w = _("key usage lacks digitalSignature");
       goto out;
@@ -997,7 +691,7 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
   ok = 1;
 out:
   for (i = 0; i < n; i++)
-    gnutls_x509_crt_deinit (crt[i]);
+    gfb_cert_free (crt[i]);
   if (ok)
     return GF_OK;
   if (why)
@@ -1008,92 +702,68 @@ out:
 int
 gf_x509_subject (const gf_key *key, char *out, size_t cap)
 {
-  gnutls_x509_crt_t crt;
-  gnutls_datum_t d;
+  gfb_cert *crt = NULL;
   int rc;
 
   if (key == NULL || key->x509 == NULL || out == NULL || cap == 0)
     return GF_ERR_INVAL;
-  rc = import_crt (&crt, key->x509->der[0], key->x509->len[0]);
+  rc = load_cert (&crt, key->x509->der[0], key->x509->len[0]);
   if (rc != GF_OK)
     return rc;
-  if (gnutls_x509_crt_get_dn3 (crt, &d, 0) != 0)
-    {
-      gnutls_x509_crt_deinit (crt);
-      return GF_ERR_ENCODING;
-    }
-  if (d.size + 1 > cap)
-    rc = GF_ERR_BUFSIZE;
-  else
-    {
-      memcpy (out, d.data, d.size);
-      out[d.size] = '\0';
-    }
-  gnutls_free (d.data);
-  gnutls_x509_crt_deinit (crt);
+  rc = gfb_cert_subject (crt, out, cap);
+  gfb_cert_free (crt);
   return rc;
 }
 
 int
 gf_x509_san (const gf_key *key, size_t *pos, int *type, char *out, size_t cap)
 {
-  gnutls_x509_crt_t crt;
+  gfb_cert *crt = NULL;
   int found = 0;
 
   if (key == NULL || key->x509 == NULL || pos == NULL || type == NULL
       || out == NULL || cap < 2)
     return 0;
-  if (import_crt (&crt, key->x509->der[0], key->x509->len[0]) != GF_OK)
+  if (load_cert (&crt, key->x509->der[0], key->x509->len[0]) != GF_OK)
     return 0;
   while (!found)
     {
       char buf[512];
-      size_t sz = sizeof buf - 1;
-      unsigned int crit;
-      int t = gnutls_x509_crt_get_subject_alt_name2 (crt, (unsigned) *pos, buf, &sz,
-                                                     NULL, &crit);
-      int ours = 0;
+      size_t sz = 0;
+      int kind = 0;
+      enum gfb_next r = gfb_cert_san (crt, (unsigned) *pos, &kind, buf,
+                                      sizeof buf - 1, &sz);
 
-      if (t < 0 && t != GNUTLS_E_SHORT_MEMORY_BUFFER)
+      if (r == GFB_NEXT_END)
         break;
       (*pos)++;
-      if (t < 0)
+      if (r == GFB_NEXT_TOO_LONG)
         continue;
       buf[sz] = '\0';
       /* An interior NUL would make the C string a prefix of the name
          (admin\0.attacker.example handed out as "admin").  Hostname
          matching already rejects that; this is the accessor applications
          use to map a chain to a user.  IP addresses are binary.  */
-      if (t != GNUTLS_SAN_IPADDRESS && (sz == 0 || strlen (buf) != sz))
+      if (kind != GF_X509_SAN_IP && (sz == 0 || strlen (buf) != sz))
         continue;
-      switch (t)
+      if (kind == GF_X509_SAN_IP)
         {
-        case GNUTLS_SAN_DNSNAME: ours = GF_X509_SAN_DNS; break;
-        case GNUTLS_SAN_RFC822NAME: ours = GF_X509_SAN_EMAIL; break;
-        case GNUTLS_SAN_URI: ours = GF_X509_SAN_URI; break;
-        case GNUTLS_SAN_IPADDRESS:
-          {
-            char text[64];
+          char text[64];
 
-            if ((sz == 4 && inet_ntop (AF_INET, buf, text, sizeof text))
-                || (sz == 16 && inet_ntop (AF_INET6, buf, text, sizeof text)))
-              {
-                snprintf (buf, sizeof buf, "%s", text);
-                ours = GF_X509_SAN_IP;
-              }
-            break;
-          }
-        case GNUTLS_SAN_OTHERNAME_MSUSERPRINCIPAL: ours = GF_X509_SAN_UPN; break;
-        default: break;
+          if ((sz == 4 && inet_ntop (AF_INET, buf, text, sizeof text))
+              || (sz == 16 && inet_ntop (AF_INET6, buf, text, sizeof text)))
+            snprintf (buf, sizeof buf, "%s", text);
+          else
+            continue;
         }
-      if (ours && strlen (buf) + 1 <= cap)
+      if (kind != 0 && strlen (buf) + 1 <= cap)
         {
           memcpy (out, buf, strlen (buf) + 1);
-          *type = ours;
+          *type = kind;
           found = 1;
         }
     }
-  gnutls_x509_crt_deinit (crt);
+  gfb_cert_free (crt);
   return found;
 }
 

@@ -20,16 +20,16 @@
    supplies its primitives.  be_gcrypt.c implements it with libgcrypt; a
    backend for another library supplies the same functions.
 
-   All cryptography comes through here: no other part of the library
-   includes the crypto library's headers.  GnuTLS, for X.509, is separate
-   and x509.c's own.
+   All cryptography and all X.509 come through here: no other part of the
+   library includes another library's headers.  The two are separate
+   backends, so that they can be chosen apart.
 
    What stays outside a backend, because it is the same whichever library
    does the arithmetic: argument checking, the SSH constructions (how a
    packet is sealed, how the halves of a hybrid exchange are combined, how
    keys are derived), the formats of keys, signatures and key files, the
-   checks policy makes on a key or a signature, the check for an all-zero
-   X25519 result and the wiping of secrets.
+   checks policy makes on a key, a signature or a certificate chain, the
+   check for an all-zero X25519 result and the wiping of secrets.
 
    A backend can rely on its callers having checked their arguments: sizes
    are right and pointers are not NULL where a length above zero says they
@@ -269,5 +269,120 @@ int gfb_argon2 (enum gfb_argon2 type, const void *pass, size_t passlen,
 /* HMAC-SHA-256 under KEY, which may be empty, of the PARTS as if joined.  */
 int gfb_hmac_sha256 (const void *key, size_t keylen, const gf_slice *parts,
                      size_t nparts, uint8_t out[32]);
+
+/* ---- X.509 (only in a build that has it) ---- */
+
+/* What a chain must satisfy is x509.c's to say (and x509.h's to promise),
+   so that every backend gives the same answers.  A backend reads
+   certificates and responses and checks signatures; it never looks at the
+   clock.  Times are in seconds since the Unix epoch.  */
+
+typedef struct gfb_cert gfb_cert;
+
+/* The certificate in the LEN bytes of DER: GF_ERR_ENCODING if they are not
+   one.  */
+int gfb_cert_new (gfb_cert **out, const uint8_t *der, size_t len);
+void gfb_cert_free (gfb_cert *c);
+
+/* A certificate with no date of expiry.  */
+#define GFB_NO_EXPIRY INT64_MAX
+
+/* The validity dates.  GF_ERR_ENCODING if they cannot be read.  */
+int gfb_cert_dates (const gfb_cert *c, int64_t *not_before,
+                    int64_t *not_after);
+
+/* The public key, if it is RSA or ECDSA on P-256 or P-384 (else
+   GF_ERR_UNSUPPORTED): its type, and the parts as struct gfb_parts has
+   them, pointing into BUF.  GF_ERR_ENCODING if they do not fit there.  */
+int gfb_cert_public (const gfb_cert *c, enum gf_keytype *type,
+                     struct gfb_parts *parts, uint8_t *buf, size_t cap);
+
+/* The subject's name as text, with its NUL.  GF_ERR_BUFSIZE if it does not
+   fit, GF_ERR_ENCODING if there is none to give.  */
+int gfb_cert_subject (const gfb_cert *c, char *out, size_t cap);
+
+/* One step through a list in a certificate.  */
+enum gfb_next
+{
+  GFB_NEXT_END = 0,		/* There is no entry IDX or beyond.  */
+  GFB_NEXT_OK,
+  GFB_NEXT_TOO_LONG		/* Entry IDX does not fit in the buffer.  */
+};
+
+/* Subject alternative name IDX: its kind, a GF_X509_SAN_* or 0 for one of
+   another kind, and its LEN bytes, an address in binary.  BUF has room for
+   one more than CAP.  */
+enum gfb_next gfb_cert_san (const gfb_cert *c, unsigned idx, int *kind,
+                            char *buf, size_t cap, size_t *len);
+/* Extended key usage IDX as a dotted OID.  */
+enum gfb_next gfb_cert_purpose (const gfb_cert *c, unsigned idx, char *oid,
+                                size_t cap);
+/* Zero if there is a key usage and digitalSignature is not in it.  */
+int gfb_cert_may_sign (const gfb_cert *c);
+
+/* The CA certificates and revocation lists chains are checked against.  */
+typedef struct gfb_trust gfb_trust;
+
+int gfb_trust_new (gfb_trust **out);
+void gfb_trust_free (gfb_trust *t);
+/* GF_ERR_ENCODING if the bytes are not a certificate or a CRL.  A CRL that
+   no CA here signed is refused with GF_ERR_HOSTKEY.  */
+int gfb_trust_add_ca (gfb_trust *t, const uint8_t *der, size_t len);
+int gfb_trust_add_crl (gfb_trust *t, const uint8_t *der, size_t len);
+
+enum gfb_chain
+{
+  GFB_CHAIN_OK = 0,
+  GFB_CHAIN_REVOKED,
+  GFB_CHAIN_PURPOSE,
+  GFB_CHAIN_INSECURE,
+  GFB_CHAIN_UNKNOWN_SIGNER,
+  GFB_CHAIN_NOT_CA,
+  GFB_CHAIN_UNTRUSTED
+};
+
+/* Check the N (at most 16) certificates of CHAIN, each signed by the next,
+   up to a CA of
+   T: signatures, names, CA constraints, strength (nothing under 2048-bit
+   RSA, no SHA-1), revocation by the lists, and the extended key usage
+   PURPOSE_OID.  Not the dates.  */
+int gfb_trust_verify_chain (const gfb_trust *t, gfb_cert *const *chain,
+                            size_t n, const char *purpose_oid,
+                            enum gfb_chain *verdict);
+/* The next CA of T, from *POS (at first 0), that signed C, or NULL.  It
+   stays T's.  */
+const gfb_cert *gfb_trust_issuer (const gfb_trust *t, const gfb_cert *c,
+                                  size_t *pos);
+
+/* A successful OCSP response.  */
+typedef struct gfb_ocsp gfb_ocsp;
+
+int gfb_ocsp_new (gfb_ocsp **out, const uint8_t *der, size_t len);
+void gfb_ocsp_free (gfb_ocsp *r);
+
+enum gfb_cert_status
+{
+  GFB_CERT_GOOD = 0,
+  GFB_CERT_REVOKED,
+  GFB_CERT_UNKNOWN
+};
+
+struct gfb_ocsp_single
+{
+  enum gfb_cert_status status;
+  int64_t this_update;		/* Zero or below if it cannot be read.  */
+  int64_t next_update;		/* Zero or below if there is none.  */
+};
+
+/* Zero if R has no entry IDX.  */
+int gfb_ocsp_single (const gfb_ocsp *r, unsigned idx,
+                     struct gfb_ocsp_single *out);
+/* Nonzero if entry IDX is about C.  */
+int gfb_ocsp_covers (const gfb_ocsp *r, unsigned idx, const gfb_cert *c);
+/* GF_OK if R is signed by ISSUER or by a responder ISSUER delegated to.
+   *SIGNER is that responder's certificate, for the caller to free and to
+   check the dates of, or NULL if ISSUER signed.  Else GF_ERR_HOSTKEY.  */
+int gfb_ocsp_verify (const gfb_ocsp *r, const gfb_cert *issuer,
+                     gfb_cert **signer);
 
 #endif /* GF_BACKEND_H */

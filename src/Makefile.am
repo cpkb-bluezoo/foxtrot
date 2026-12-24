@@ -48,6 +48,10 @@ libfoxtrot_la_SOURCES = \
   wire.c \
   x509.c
 
+if HAVE_GNUTLS
+libfoxtrot_la_SOURCES += be_gnutls.c
+endif
+
 libfoxtrot_la_CPPFLAGS = -I$(top_srcdir)/include \
   -DLOCALEDIR=\"$(localedir)\"
 libfoxtrot_la_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS) $(LIBGCRYPT_CFLAGS) $(GNUTLS_CFLAGS)
