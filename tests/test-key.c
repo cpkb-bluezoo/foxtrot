@@ -369,6 +369,7 @@ test_blob_refusals (void)
       { 65537, 513, GF_OK },		/* 4104 bits: allowed.  */
       { 3, 256, GF_ERR_UNSUPPORTED },
       { 17, 256, GF_ERR_UNSUPPORTED },
+      { 65535, 256, GF_ERR_UNSUPPORTED },	/* Odd, and just too small.  */
       { 65538, 256, GF_ERR_UNSUPPORTED },	/* Even.  */
       { 65539, 256, GF_OK }
     };
@@ -392,6 +393,38 @@ test_blob_refusals (void)
         gf_key_free (k);
         k = NULL;
       }
+    /* An even modulus, and an exponent that is not below the modulus.  */
+    {
+      static uint8_t e[257];
+      int which;
+
+      for (which = 0; which < 4; which++)
+        {
+          memset (e, 0xa5, sizeof e);
+          mod[0] = 0xa5;
+          mod[255] = which == 0 ? 0xa4 : 0xa5;
+          gf_writer_init (&w, blob, sizeof blob);
+          gf_wr_cstring (&w, "ssh-rsa");
+          if (which == 0)
+            gf_wr_mpint (&w, (const uint8_t[]) { 1, 0, 1 }, 3);
+          else if (which == 1)
+            gf_wr_mpint (&w, mod, 256);			/* e == n.  */
+          else if (which == 2)
+            gf_wr_mpint (&w, e, 257);			/* e longer.  */
+          else
+            {
+              memcpy (e, mod, 256);
+              e[255] = 0xa3;				/* e == n - 2.  */
+              gf_wr_mpint (&w, e, 256);
+            }
+          gf_wr_mpint (&w, mod, 256);
+          CHECK_EQ (gf_key_from_blob (&k, blob, w.len),
+                    which == 3 ? GF_OK : GF_ERR_UNSUPPORTED);
+          gf_key_free (k);
+          k = NULL;
+        }
+      mod[255] = 0xa5;
+    }
     /* Over 16384 bits.  */
     {
       static uint8_t big[2100];

@@ -24,10 +24,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <gcrypt.h>
-
 #include <foxtrot/key.h>
 #include <foxtrot/wire.h>
+
+#include "backend.h"
 
 /* An OpenSSH certificate (PROTOCOL.certkeys).  The slices point into the
    key's blob, which is the certificate itself.  */
@@ -67,8 +67,8 @@ struct gf_key
   size_t bloblen;
   uint8_t *plain;		/* A certificate's key as a plain blob.  */
   size_t plainlen;
-  gcry_sexp_t pub;
-  gcry_sexp_t priv;		/* NULL for a public key.  */
+  gfb_pubkey *pub;
+  gfb_privkey *priv;		/* NULL for a public key.  */
   struct gf_cert *cert;
   uint8_t *app;			/* A security key's application, else NULL.  */
   size_t applen;
@@ -91,14 +91,11 @@ int gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len,
                     gf_slice name);
 void gfi_x509_free (struct gf_x509 *x);
 
-/* For keyfmt.c: an integer from its magnitude, and the private part of K
-   (a public key made from a blob) from the parts a file has: for Ed25519 the
-   public point Q (QLEN bytes) and the SEED; for ECDSA Q and D; for RSA N, E,
-   D and the primes P and QQ.  The private part is checked against the public
-   one.  Defined in key.c.  */
-gcry_mpi_t gfi_mpi_from (const uint8_t *data, size_t len);
-int gfi_key_attach_private (gf_key *k, const uint8_t *q, size_t qlen,
-                            gcry_mpi_t d, const uint8_t *seed, gcry_mpi_t n,
-                            gcry_mpi_t e, gcry_mpi_t p, gcry_mpi_t qq);
+/* For keyfmt.c: the private part of K (a public key made from a blob) from
+   the parts a file has, as backend.h describes them: for Ed25519 the public
+   point and the seed; for ECDSA the point and the scalar; for RSA N, E, D
+   and the primes.  The private part is checked against the public one.
+   Defined in key.c.  */
+int gfi_key_attach_private (gf_key *k, const struct gfb_parts *parts);
 
 #endif /* GF_KEYINT_H */

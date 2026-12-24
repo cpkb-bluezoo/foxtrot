@@ -20,19 +20,21 @@
    supplies its primitives.  be_gcrypt.c implements it with libgcrypt; a
    backend for another library supplies the same functions.
 
-   Hashes, random bytes, the packet ciphers and key exchange come through
-   here.  Keys, key files and certificates do not yet.
+   All cryptography comes through here: no other part of the library
+   includes the crypto library's headers.  GnuTLS, for X.509, is separate
+   and x509.c's own.
 
    What stays outside a backend, because it is the same whichever library
    does the arithmetic: argument checking, the SSH constructions (how a
    packet is sealed, how the halves of a hybrid exchange are combined, how
-   keys are derived), the check for an all-zero X25519 result and the
-   wiping of secrets.
+   keys are derived), the formats of keys, signatures and key files, the
+   checks policy makes on a key or a signature, the check for an all-zero
+   X25519 result and the wiping of secrets.
 
    A backend can rely on its callers having checked their arguments: sizes
    are right and pointers are not NULL where a length above zero says they
-   must not be.  It reports failure with GF_ERR_CRYPTO or GF_ERR_NOMEM and
-   must not abort.  Internal: not exported.  */
+   must not be.  It reports failure with GF_ERR_CRYPTO or GF_ERR_NOMEM,
+   or as said below, and must not abort.  Internal: not exported.  */
 
 #ifndef GF_BACKEND_H
 #define GF_BACKEND_H
@@ -42,6 +44,8 @@
 
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
+#include <foxtrot/key.h>
+#include <foxtrot/wire.h>
 
 /* ---- Library ---- */
 
@@ -163,5 +167,107 @@ int gfb_kem_encap (enum gfb_kem k, const uint8_t *ek, uint8_t *ct,
                    uint8_t *ss);
 int gfb_kem_decap (enum gfb_kem k, const uint8_t *dk, const uint8_t *ct,
                    uint8_t *ss);
+
+/* ---- Keys and signatures ---- */
+
+/* What a key is made of.  Integers are big-endian magnitudes, leading
+   zeros or not.  */
+struct gfb_parts
+{
+  gf_slice point;		/* Ed25519 and ECDSA: the public key.  */
+  gf_slice d;			/* Ed25519: the seed.  ECDSA: the scalar.
+				   RSA: the private exponent.  */
+  gf_slice n, e;		/* RSA: the public key.  */
+  gf_slice p, q;		/* RSA: the primes, private.  */
+  gf_slice iqmp;		/* RSA: q^-1 mod p, only as exported.  */
+};
+
+typedef struct gfb_pubkey gfb_pubkey;
+typedef struct gfb_privkey gfb_privkey;
+
+/* A public key of TYPE from POINT, or from N and E.  The caller has checked
+   that a NIST point is on its curve and that N and E are acceptable.  */
+int gfb_pubkey_new (gfb_pubkey **out, enum gf_keytype type,
+                    const struct gfb_parts *parts);
+void gfb_pubkey_free (gfb_pubkey *k);
+
+/* A private key from all the parts of its type but IQMP.  The caller has
+   checked that P and Q are different and above one.  GF_ERR_ENCODING if the
+   parts do not make a key.  That the private part is the public one's is
+   checked by the caller, by signing and verifying.  */
+int gfb_privkey_new (gfb_privkey **out, enum gf_keytype type,
+                     const struct gfb_parts *parts);
+/* A new key; BITS is for RSA.  */
+int gfb_privkey_generate (gfb_privkey **out, enum gf_keytype type,
+                          unsigned bits);
+int gfb_privkey_dup (gfb_privkey **out, const gfb_privkey *k);
+void gfb_privkey_free (gfb_privkey *k);
+
+/* Room for any key's parts.  */
+#define GFB_EXPORT_MAX (5 * (GF_RSA_MAX_BITS / 8))
+
+/* The parts of K, public ones included, as minimal magnitudes (the point and
+   an Ed25519 seed at their full length).  They point into BUF, which the
+   caller wipes.  */
+int gfb_privkey_export (const gfb_privkey *k, struct gfb_parts *parts,
+                        uint8_t *buf, size_t cap);
+
+/* The Ed25519 public key of SEED.  */
+int gfb_ed25519_public (const uint8_t seed[32], uint8_t pk[32]);
+
+/* Signing.  Ed25519 takes the message; ECDSA and RSA take its digest under
+   ALG.  An ECDSA signature is R and S as minimal magnitudes, each at most 48
+   bytes; an RSA one (PKCS#1 v1.5) is SIGLEN bytes, the length of the
+   modulus.  */
+int gfb_sign_ed25519 (const gfb_privkey *k, const uint8_t *msg, size_t len,
+                      uint8_t sig[64]);
+int gfb_sign_ecdsa (const gfb_privkey *k, enum gf_hash alg,
+                    const uint8_t *digest, uint8_t r[48], size_t *rlen,
+                    uint8_t s[48], size_t *slen);
+int gfb_sign_rsa (const gfb_privkey *k, enum gf_hash alg,
+                  const uint8_t *digest, uint8_t *sig, size_t siglen);
+
+/* Verifying: GF_OK, or GF_ERR_HOSTKEY if the signature is not the key's.
+   The caller has checked that an Ed25519 signature is in canonical form and
+   that an RSA one has the modulus's length.  */
+int gfb_verify_ed25519 (const gfb_pubkey *k, const uint8_t *msg, size_t len,
+                        const uint8_t sig[64]);
+int gfb_verify_ecdsa (const gfb_pubkey *k, enum gf_hash alg,
+                      const uint8_t *digest, gf_slice r, gf_slice s);
+int gfb_verify_rsa (const gfb_pubkey *k, enum gf_hash alg,
+                    const uint8_t *digest, const uint8_t *sig, size_t siglen);
+
+/* ---- Private key files ---- */
+
+/* AES with a 16, 24 or 32 byte KEY, over BUF in place.  CTR, from the
+   counter block CTR, encrypts and decrypts alike.  CBC takes whole blocks
+   and no padding.  (AES-GCM is above.)  */
+int gfb_aes_ctr (const uint8_t *key, size_t keylen, const uint8_t ctr[16],
+                 uint8_t *buf, size_t len);
+int gfb_aes_cbc_decrypt (const uint8_t *key, size_t keylen,
+                         const uint8_t iv[16], uint8_t *buf, size_t len);
+
+/* PBKDF2 with HMAC under ALG.  */
+int gfb_pbkdf2 (enum gf_hash alg, const void *pass, size_t passlen,
+                const uint8_t *salt, size_t saltlen, unsigned long iterations,
+                uint8_t *out, size_t outlen);
+
+enum gfb_argon2
+{
+  GFB_ARGON2D = 1,
+  GFB_ARGON2I,
+  GFB_ARGON2ID
+};
+
+/* Argon2 version 1.3, MEMORY in KiB.  GF_ERR_UNSUPPORTED if the library has
+   none.  */
+int gfb_argon2 (enum gfb_argon2 type, const void *pass, size_t passlen,
+                const uint8_t *salt, size_t saltlen, unsigned long passes,
+                unsigned long memory, unsigned long lanes, uint8_t *out,
+                size_t outlen);
+
+/* HMAC-SHA-256 under KEY, which may be empty, of the PARTS as if joined.  */
+int gfb_hmac_sha256 (const void *key, size_t keylen, const gf_slice *parts,
+                     size_t nparts, uint8_t out[32]);
 
 #endif /* GF_BACKEND_H */

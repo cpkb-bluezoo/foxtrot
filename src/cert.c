@@ -600,11 +600,11 @@ gf_key_with_certificate (const gf_key *key, const gf_key *cert, gf_key **out)
   rc = gf_key_from_blob (&k, cert->blob, cert->bloblen);
   if (rc != GF_OK)
     return rc;
-  k->priv = gcry_sexp_find_token (key->priv, "private-key", 0);
-  if (k->priv == NULL)
+  rc = gfb_privkey_dup (&k->priv, key->priv);
+  if (rc != GF_OK)
     {
       gf_key_free (k);
-      return GF_ERR_CRYPTO;
+      return rc;
     }
   *out = k;
   return GF_OK;

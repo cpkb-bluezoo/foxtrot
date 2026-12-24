@@ -24,8 +24,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <gcrypt.h>
-
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/wire.h>
@@ -253,41 +251,14 @@ blob_rsa (uint8_t *out, size_t cap, size_t *len, struct der e, struct der n)
   return gf_wr_status (&w) == GF_OK ? GF_OK : GF_ERR_BUFSIZE;
 }
 
-/* The public key of an Ed25519 SEED, which only libgcrypt can say.  */
-static int
-ed25519_public (const uint8_t *seed, uint8_t *pk)
+static gf_slice
+slice_of (struct der m)
 {
-  gcry_sexp_t s = NULL, pub = NULL, q = NULL;
-  gcry_ctx_t ctx = NULL;
-  const char *data;
-  size_t dl;
-  int rc = GF_ERR_CRYPTO;
+  gf_slice s;
 
-  if (gcry_sexp_build (&s, NULL,
-                       "(private-key (ecc (curve Ed25519)(flags eddsa)(d %b)))",
-                       32, seed)
-      || gcry_mpi_ec_new (&ctx, s, NULL)
-      || gcry_pubkey_get_sexp (&pub, GCRY_PK_GET_PUBKEY, ctx))
-    goto done;
-  q = gcry_sexp_find_token (pub, "q", 1);
-  data = q ? gcry_sexp_nth_data (q, 1, &dl) : NULL;
-  if (data != NULL && dl == 32)
-    {
-      memcpy (pk, data, 32);
-      rc = GF_OK;
-    }
-done:
-  gcry_sexp_release (q);
-  gcry_sexp_release (pub);
-  gcry_ctx_release (ctx);
-  gcry_sexp_release (s);
-  return rc;
-}
-
-static gcry_mpi_t
-mpi_of (struct der m)
-{
-  return gfi_mpi_from (m.p, m.n);
+  s.data = m.p;
+  s.len = m.n;
+  return s;
 }
 
 static int
@@ -429,7 +400,7 @@ ec_private (gf_key **out, struct der seq, enum gf_keytype t, int need_params,
   unsigned long ver;
   uint8_t tag, blob[256];
   size_t bl;
-  gcry_mpi_t dm;
+  struct gfb_parts pp;
   gf_key *k = NULL;
   int rc, params = 0;
 
@@ -473,13 +444,10 @@ ec_private (gf_key **out, struct der seq, enum gf_keytype t, int need_params,
     rc = make_public (&k, blob, bl);
   if (rc != GF_OK)
     return rc;
-  dm = mpi_of (d);
-  if (dm == NULL)
-    rc = GF_ERR_NOMEM;
-  else
-    rc = gfi_key_attach_private (k, q.p, q.n, dm, NULL, NULL, NULL, NULL,
-                                 NULL);
-  gcry_mpi_release (dm);
+  memset (&pp, 0, sizeof pp);
+  pp.point = slice_of (q);
+  pp.d = slice_of (d);
+  rc = gfi_key_attach_private (k, &pp);
   if (rc != GF_OK)
     {
       gf_key_free (k);
@@ -497,7 +465,7 @@ rsa_private (gf_key **out, struct der seq)
   unsigned long ver;
   uint8_t blob[MAX_DER / 8];
   size_t bl, i;
-  gcry_mpi_t nm, em, dm, pm, qm;
+  struct gfb_parts pp;
   gf_key *k = NULL;
   int rc;
 
@@ -517,20 +485,13 @@ rsa_private (gf_key **out, struct der seq)
     rc = make_public (&k, blob, bl);
   if (rc != GF_OK)
     return rc;
-  nm = mpi_of (n);
-  em = mpi_of (e);
-  dm = mpi_of (d);
-  pm = mpi_of (p);
-  qm = mpi_of (q);
-  if (nm && em && dm && pm && qm)
-    rc = gfi_key_attach_private (k, NULL, 0, dm, NULL, nm, em, pm, qm);
-  else
-    rc = GF_ERR_NOMEM;
-  gcry_mpi_release (nm);
-  gcry_mpi_release (em);
-  gcry_mpi_release (dm);
-  gcry_mpi_release (pm);
-  gcry_mpi_release (qm);
+  memset (&pp, 0, sizeof pp);
+  pp.n = slice_of (n);
+  pp.e = slice_of (e);
+  pp.d = slice_of (d);
+  pp.p = slice_of (p);
+  pp.q = slice_of (q);
+  rc = gfi_key_attach_private (k, &pp);
   if (rc != GF_OK)
     {
       gf_key_free (k);
@@ -546,11 +507,10 @@ ed25519_private (gf_key **out, const uint8_t *seed, struct der pub)
   uint8_t pk[32], blob[64];
   size_t bl;
   gf_key *k = NULL;
-  gcry_mpi_t none = NULL;
+  struct gfb_parts pp;
   int rc;
 
-  (void) none;
-  rc = ed25519_public (seed, pk);
+  rc = gfb_ed25519_public (seed, pk);
   if (rc != GF_OK)
     return rc;
   /* A public key in the file must be the one the seed makes.  */
@@ -561,7 +521,12 @@ ed25519_private (gf_key **out, const uint8_t *seed, struct der pub)
     rc = make_public (&k, blob, bl);
   if (rc != GF_OK)
     return rc;
-  rc = gfi_key_attach_private (k, pk, 32, NULL, seed, NULL, NULL, NULL, NULL);
+  memset (&pp, 0, sizeof pp);
+  pp.point.data = pk;
+  pp.point.len = 32;
+  pp.d.data = seed;
+  pp.d.len = 32;
+  rc = gfi_key_attach_private (k, &pp);
   if (rc != GF_OK)
     {
       gf_key_free (k);
@@ -662,10 +627,9 @@ pbes2_decrypt (struct der body, const char *pass, uint8_t **plain,
   struct der r = body, seq, alg, oid, params, kdf, kdfparams, enc, encparams;
   struct der salt, iv, data, tmp;
   unsigned long iter, keylen = 0;
-  int hash, cipher;
+  enum gf_hash hash;
   size_t klen;
   uint8_t tag, key[32], *buf;
-  gcry_cipher_hd_t h;
   size_t i, pad;
   int rc = GF_ERR_PASSPHRASE;
 
@@ -705,11 +669,11 @@ pbes2_decrypt (struct der body, const char *pass, uint8_t **plain,
       || der_expect (&tmp, T_OID, &oid) != GF_OK)
     return GF_ERR_ENCODING;
   if (oid_is (oid, oid_hmac256, sizeof oid_hmac256))
-    hash = GCRY_MD_SHA256;
+    hash = GF_HASH_SHA256;
   else if (oid_is (oid, oid_hmac384, sizeof oid_hmac384))
-    hash = GCRY_MD_SHA384;
+    hash = GF_HASH_SHA384;
   else if (oid_is (oid, oid_hmac512, sizeof oid_hmac512))
-    hash = GCRY_MD_SHA512;
+    hash = GF_HASH_SHA512;
   else
     return GF_ERR_UNSUPPORTED;
   if (tmp.n > 0
@@ -721,20 +685,11 @@ pbes2_decrypt (struct der body, const char *pass, uint8_t **plain,
     return GF_ERR_ENCODING;
   (void) encparams;
   if (oid_is (oid, oid_aes128cbc, sizeof oid_aes128cbc))
-    {
-      cipher = GCRY_CIPHER_AES128;
-      klen = 16;
-    }
+    klen = 16;
   else if (oid_is (oid, oid_aes192cbc, sizeof oid_aes192cbc))
-    {
-      cipher = GCRY_CIPHER_AES192;
-      klen = 24;
-    }
+    klen = 24;
   else if (oid_is (oid, oid_aes256cbc, sizeof oid_aes256cbc))
-    {
-      cipher = GCRY_CIPHER_AES256;
-      klen = 32;
-    }
+    klen = 32;
   else
     return GF_ERR_UNSUPPORTED;
   if (iv.n != 16 || (keylen != 0 && keylen != klen) || data.n < 16
@@ -745,9 +700,9 @@ pbes2_decrypt (struct der body, const char *pass, uint8_t **plain,
   rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
-  if (gcry_kdf_derive (pass, strlen (pass), GCRY_KDF_PBKDF2, hash, salt.p,
-                       salt.n, iter, klen, key))
-    return GF_ERR_CRYPTO;
+  rc = gfb_pbkdf2 (hash, pass, strlen (pass), salt.p, salt.n, iter, key, klen);
+  if (rc != GF_OK)
+    return rc;
   buf = malloc (data.n);
   if (buf == NULL)
     {
@@ -755,16 +710,8 @@ pbes2_decrypt (struct der body, const char *pass, uint8_t **plain,
       return GF_ERR_NOMEM;
     }
   memcpy (buf, data.p, data.n);
-  if (gcry_cipher_open (&h, cipher, GCRY_CIPHER_MODE_CBC, 0))
-    {
-      free (buf);
-      gf_wipe (key, sizeof key);
-      return GF_ERR_CRYPTO;
-    }
-  if (gcry_cipher_setkey (h, key, klen) || gcry_cipher_setiv (h, iv.p, 16)
-      || gcry_cipher_decrypt (h, buf, data.n, NULL, 0))
-    rc = GF_ERR_CRYPTO;
-  else
+  rc = gfb_aes_cbc_decrypt (key, klen, iv.p, buf, data.n);
+  if (rc == GF_OK)
     {
       /* PKCS#7 padding: the only check a wrong passphrase usually fails.  */
       pad = buf[data.n - 1];
@@ -781,7 +728,6 @@ pbes2_decrypt (struct der body, const char *pass, uint8_t **plain,
           *plen = data.n - pad;
         }
     }
-  gcry_cipher_close (h);
   gf_wipe (key, sizeof key);
   if (rc != GF_OK)
     {
@@ -1606,37 +1552,27 @@ ppk_parse (struct ppk *k, const char *text, size_t len)
 static int
 ppk_mac (const struct ppk *k, const uint8_t *key, size_t keyn, uint8_t *out)
 {
-  gcry_mac_hd_t h;
-  uint8_t four[4];
-  size_t outn = 32;
-  uint8_t zero = 0;
-  const struct { const uint8_t *d; size_t n; } parts[5] = {
+  const struct { const uint8_t *d; size_t n; } in[5] = {
     { (const uint8_t *) k->alg, k->algn }, { (const uint8_t *) k->enc, k->encn },
     { (const uint8_t *) k->comment, k->commentn }, { k->pub, k->publen },
     { k->priv, k->privlen }
   };
+  uint8_t len[5][4];
+  gf_slice parts[10];
   size_t i;
-  int rc = GF_OK;
 
-  if (gcry_mac_open (&h, GCRY_MAC_HMAC_SHA256, 0, NULL))
-    return GF_ERR_CRYPTO;
-  /* An empty key is a key of one zero byte to HMAC, which pads with them.  */
-  if (gcry_mac_setkey (h, keyn ? key : &zero, keyn ? keyn : 1))
-    rc = GF_ERR_CRYPTO;
-  for (i = 0; rc == GF_OK && i < 5; i++)
+  for (i = 0; i < 5; i++)
     {
-      four[0] = (uint8_t) (parts[i].n >> 24);
-      four[1] = (uint8_t) (parts[i].n >> 16);
-      four[2] = (uint8_t) (parts[i].n >> 8);
-      four[3] = (uint8_t) parts[i].n;
-      if (gcry_mac_write (h, four, 4)
-          || (parts[i].n && gcry_mac_write (h, parts[i].d, parts[i].n)))
-        rc = GF_ERR_CRYPTO;
+      len[i][0] = (uint8_t) (in[i].n >> 24);
+      len[i][1] = (uint8_t) (in[i].n >> 16);
+      len[i][2] = (uint8_t) (in[i].n >> 8);
+      len[i][3] = (uint8_t) in[i].n;
+      parts[2 * i].data = len[i];
+      parts[2 * i].len = 4;
+      parts[2 * i + 1].data = in[i].d;
+      parts[2 * i + 1].len = in[i].n;
     }
-  if (rc == GF_OK && (gcry_mac_read (h, out, &outn) || outn != 32))
-    rc = GF_ERR_CRYPTO;
-  gcry_mac_close (h);
-  return rc;
+  return gfb_hmac_sha256 (key, keyn, parts, 10, out);
 }
 
 int
@@ -1651,7 +1587,7 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
   gf_reader pr, rr;
   gf_slice alg, s1, s2, s3;
   int rc, enc;
-  uint8_t blob[MAX_DER / 8];
+  struct gfb_parts pp;
 
   GFI_NEED_CRYPTO ();
   if (out == NULL || (text == NULL && len > 0))
@@ -1674,10 +1610,7 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
     }
   if (enc)
     {
-      unsigned long param[4];
-      gcry_kdf_hd_t kh;
-      int sub;
-      gcry_cipher_hd_t ch;
+      enum gfb_argon2 sub;
 
       if (passphrase == NULL)
         {
@@ -1685,11 +1618,11 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
           return GF_ERR_PASSPHRASE;
         }
       if (strcmp (k.kdf, "Argon2id") == 0)
-        sub = GCRY_KDF_ARGON2ID;
+        sub = GFB_ARGON2ID;
       else if (strcmp (k.kdf, "Argon2i") == 0)
-        sub = GCRY_KDF_ARGON2I;
+        sub = GFB_ARGON2I;
       else if (strcmp (k.kdf, "Argon2d") == 0)
-        sub = GCRY_KDF_ARGON2D;
+        sub = GFB_ARGON2D;
       else
         {
           ppk_free (&k);
@@ -1700,19 +1633,8 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
           ppk_free (&k);
           return GF_ERR_ENCODING;
         }
-      param[0] = 80;
-      param[1] = k.passes;
-      param[2] = k.mem;
-      param[3] = k.lanes;
-      if (gcry_kdf_open (&kh, GCRY_KDF_ARGON2, sub, param, 4, passphrase,
-                         strlen (passphrase), k.salt, k.saltn, NULL, 0, NULL, 0))
-        {
-          ppk_free (&k);
-          return GF_ERR_CRYPTO;
-        }
-      if (gcry_kdf_compute (kh, NULL) || gcry_kdf_final (kh, 80, derived))
-        rc = GF_ERR_CRYPTO;
-      gcry_kdf_close (kh);
+      rc = gfb_argon2 (sub, passphrase, strlen (passphrase), k.salt, k.saltn,
+                       k.passes, k.mem, k.lanes, derived, sizeof derived);
       if (rc != GF_OK)
         {
           ppk_free (&k);
@@ -1720,16 +1642,7 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
         }
       /* AES-256-CBC with the first 32 bytes and the next 16 as IV; the last
          32 bytes key the MAC.  */
-      if (gcry_cipher_open (&ch, GCRY_CIPHER_AES256, GCRY_CIPHER_MODE_CBC, 0))
-        rc = GF_ERR_CRYPTO;
-      else
-        {
-          if (gcry_cipher_setkey (ch, derived, 32)
-              || gcry_cipher_setiv (ch, derived + 32, 16)
-              || gcry_cipher_decrypt (ch, k.priv, k.privlen, NULL, 0))
-            rc = GF_ERR_CRYPTO;
-          gcry_cipher_close (ch);
-        }
+      rc = gfb_aes_cbc_decrypt (derived, 32, derived + 32, k.priv, k.privlen);
       if (rc != GF_OK)
         {
           gf_wipe (derived, sizeof derived);
@@ -1764,7 +1677,7 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
       ppk_free (&k);
       return rc != GF_OK ? rc : GF_ERR_UNSUPPORTED;
     }
-  (void) blob;
+  memset (&pp, 0, sizeof pp);
   gf_reader_init (&rr, k.priv, k.privlen);
   switch (gf_key_type (key))
     {
@@ -1783,58 +1696,47 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
               || s3.len != 32)
             rc = GF_ERR_ENCODING;
           else
-            rc = gfi_key_attach_private (key, s3.data, 32, NULL, s1.data, NULL,
-                                         NULL, NULL, NULL);
+            {
+              pp.point = s3;
+              pp.d = s1;
+              rc = gfi_key_attach_private (key, &pp);
+            }
         }
       break;
     case GF_KEY_RSA:
       {
-        gf_slice d, p, q, iq;
-        gcry_mpi_t dm, pm, qm, nm, em;
+        gf_slice iq;
         const uint8_t *pb;
         size_t pl;
         gf_reader br;
-        gf_slice e, n;
 
-        if (gf_rd_mpint (&rr, &d) != GF_OK || gf_rd_mpint (&rr, &p) != GF_OK
-            || gf_rd_mpint (&rr, &q) != GF_OK || gf_rd_mpint (&rr, &iq) != GF_OK)
+        if (gf_rd_mpint (&rr, &pp.d) != GF_OK
+            || gf_rd_mpint (&rr, &pp.p) != GF_OK
+            || gf_rd_mpint (&rr, &pp.q) != GF_OK
+            || gf_rd_mpint (&rr, &iq) != GF_OK)
           {
             rc = GF_ERR_ENCODING;
             break;
           }
         pb = gf_key_blob (key, &pl);
         gf_reader_init (&br, pb, pl);
-        if (gf_rd_string (&br, &s1) != GF_OK || gf_rd_mpint (&br, &e) != GF_OK
-            || gf_rd_mpint (&br, &n) != GF_OK)
+        if (gf_rd_string (&br, &s1) != GF_OK
+            || gf_rd_mpint (&br, &pp.e) != GF_OK
+            || gf_rd_mpint (&br, &pp.n) != GF_OK)
           {
             rc = GF_ERR_ENCODING;
             break;
           }
-        dm = gfi_mpi_from (d.data, d.len);
-        pm = gfi_mpi_from (p.data, p.len);
-        qm = gfi_mpi_from (q.data, q.len);
-        nm = gfi_mpi_from (n.data, n.len);
-        em = gfi_mpi_from (e.data, e.len);
-        if (dm && pm && qm && nm && em)
-          rc = gfi_key_attach_private (key, NULL, 0, dm, NULL, nm, em, pm, qm);
-        else
-          rc = GF_ERR_NOMEM;
-        gcry_mpi_release (dm);
-        gcry_mpi_release (pm);
-        gcry_mpi_release (qm);
-        gcry_mpi_release (nm);
-        gcry_mpi_release (em);
+        rc = gfi_key_attach_private (key, &pp);
       }
       break;
     default:
       {
-        gf_slice d, q;
-        gcry_mpi_t dm;
         const uint8_t *pb;
         size_t pl;
         gf_reader br;
 
-        if (gf_rd_mpint (&rr, &d) != GF_OK)
+        if (gf_rd_mpint (&rr, &pp.d) != GF_OK)
           {
             rc = GF_ERR_ENCODING;
             break;
@@ -1842,18 +1744,12 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
         pb = gf_key_blob (key, &pl);
         gf_reader_init (&br, pb, pl);
         if (gf_rd_string (&br, &s1) != GF_OK || gf_rd_string (&br, &s2) != GF_OK
-            || gf_rd_string (&br, &q) != GF_OK)
+            || gf_rd_string (&br, &pp.point) != GF_OK)
           {
             rc = GF_ERR_ENCODING;
             break;
           }
-        dm = gfi_mpi_from (d.data, d.len);
-        if (dm == NULL)
-          rc = GF_ERR_NOMEM;
-        else
-          rc = gfi_key_attach_private (key, q.data, q.len, dm, NULL, NULL, NULL,
-                                       NULL, NULL);
-        gcry_mpi_release (dm);
+        rc = gfi_key_attach_private (key, &pp);
       }
       break;
     }

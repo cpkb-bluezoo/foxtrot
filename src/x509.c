@@ -32,7 +32,6 @@
 # include <gnutls/x509.h>
 # include <gnutls/abstract.h>
 # include <gnutls/ocsp.h>
-# include <gcrypt.h>
 #endif
 
 #include <foxtrot/status.h>
@@ -378,11 +377,11 @@ gf_key_with_x509_ocsp (const gf_key *key, const uint8_t *const *certs,
       gf_key_free (k);
       return GF_ERR_INVAL;		/* The certificate is for another key.  */
     }
-  k->priv = gcry_sexp_find_token (key->priv, "private-key", 0);
-  if (k->priv == NULL)
+  rc = gfb_privkey_dup (&k->priv, key->priv);
+  if (rc != GF_OK)
     {
       gf_key_free (k);
-      return GF_ERR_CRYPTO;
+      return rc;
     }
   *out = k;
   return GF_OK;
