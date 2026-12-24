@@ -666,6 +666,9 @@ run_ssh ()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do sopts="$sopts $1"; shift; done
   [ "$1" = -- ] && shift
   sport=$(pick_port)
+  # The wait below must not see the READY of the server before: the job
+  # in the background may not have truncated the file yet.
+  : > "$dir/server.out"
   # shellcheck disable=SC2086
   "$SERVER" "$dir/$hk" "$sport" $sopts > "$dir/server.out" 2>&1 &
   server_pid=$!
@@ -777,6 +780,7 @@ for c in user-ed25519 noperm; do
   # Remote forwarding: ssh stays up if the server grants the forward and gives
   # up at once if it does not.
   sport=$(pick_port)
+  : > "$dir/server.out"
   "$SERVER" "$dir/hk_ed25519" "$sport" --ca-key "$dir/ca.pub" > "$dir/server.out" 2>&1 &
   server_pid=$!
   i=0
@@ -876,6 +880,7 @@ rmdir sub
 get ../../../../etc/passwd $dir/local/escape
 EOT
 sport=$(pick_port)
+: > "$dir/server.out"
 "$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" --sftp-root "$dir/sroot" \
   --rekey-bytes 5000000 > "$dir/server.out" 2>&1 &
 server_pid=$!
@@ -904,6 +909,7 @@ grep -qi 'unsupported\|not supported\|Couldn' "$dir/sftp.out" && { fail "sftp ex
 # scp (in its SFTP mode) asks the server to expand "~", with expand-path.
 if command -v scp >/dev/null 2>&1; then
   sport=$(pick_port)
+  : > "$dir/server.out"
   "$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" --sftp-root "$dir/sroot" \
     > "$dir/server.out" 2>&1 &
   server_pid=$!
@@ -925,6 +931,7 @@ fi
 # and -R, which foxtrot grants.
 if command -v python3 >/dev/null 2>&1; then
   sport=$(pick_port)
+  : > "$dir/server.out"
   "$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" > "$dir/server.out" 2>&1 &
   server_pid=$!
   i=0
@@ -989,6 +996,7 @@ EOT
   target_pid=$!
   i=0; while [ $i -lt 30 ] && [ ! -e "$dir/sl-target.sock.ready" ]; do sleep 0.1; i=$((i + 1)); done
   sport=$(pick_port)
+  : > "$dir/server.out"
   "$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" --streamlocal-callback \
     > "$dir/server.out" 2>&1 &
   server_pid=$!
