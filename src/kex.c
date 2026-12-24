@@ -220,7 +220,7 @@ gf_kex_client_start (gf_kex_client **out, enum gf_kex kex, uint8_t *init,
     return GF_ERR_UNSUPPORTED;
   if (cap < m->pq_pub + m->ec_pub)
     return GF_ERR_BUFSIZE;
-  TRY (gf_crypto_init ());
+  TRY (gfi_crypto_ready ());
   c = calloc (1, sizeof *c);
   if (c == NULL)
     return GF_ERR_NOMEM;
@@ -260,7 +260,7 @@ gf_kex_client_finish (gf_kex_client *c, const uint8_t *reply, size_t len,
   m = c->m;
   if (len != m->pq_ct + m->ec_pub)
     return GF_ERR_ENCODING;
-  TRY (gf_crypto_init ());
+  TRY (gfi_crypto_ready ());
 
   if (!ec_peer_ok (m, reply + m->pq_ct))
     return GF_ERR_CRYPTO;
@@ -303,7 +303,7 @@ gf_kex_server_respond (enum gf_kex kex, const uint8_t *init, size_t len,
     return GF_ERR_ENCODING;
   if (cap < m->pq_ct + m->ec_pub)
     return GF_ERR_BUFSIZE;
-  TRY (gf_crypto_init ());
+  TRY (gfi_crypto_ready ());
 
   if (!ec_peer_ok (m, init + m->pq_pub))
     return GF_ERR_CRYPTO;

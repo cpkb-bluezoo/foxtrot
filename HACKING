@@ -24,6 +24,11 @@ through a receive call and go out through a write callback; time is passed
 in by the caller.  Anything that needs the outside world belongs in
 integration/ or in the application.
 
+The library keeps no writable static data: state belongs to objects the
+caller owns, or to libgcrypt.  Nothing starts libgcrypt but
+gf_crypto_start.  A new function that needs it, and makes what it works on
+from bytes alone, begins with GFI_NEED_CRYPTO.
+
 Push-parsing contract (required for every codec that reads a stream)
 --------------------------------------------------------------------
 

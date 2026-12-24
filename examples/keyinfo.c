@@ -33,6 +33,7 @@
 # include <config.h>
 #endif
 
+#include <foxtrot/crypto.h>
 #include "example.h"
 
 static void
@@ -62,6 +63,11 @@ main (int argc, char **argv)
   int i, art = 0, rfc = 0, spki = 0, bad = 0;
   const char *pass = getenv ("KEYINFO_PASSPHRASE");
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "keyinfo: cannot start the cryptographic library\n");
+      return 2;
+    }
   for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1] != '\0'; i++)
     {
       if (strcmp (argv[i], "-v") == 0)

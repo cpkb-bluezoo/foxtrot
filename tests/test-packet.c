@@ -545,6 +545,7 @@ test_sizes (void)
 int
 main (void)
 {
+  CHECK_EQ (gf_crypto_start (GF_CRYPTO_DEFAULT), GF_OK);
   test_sizes ();
   test_kat ();
   test_roundtrip_and_chunks ();

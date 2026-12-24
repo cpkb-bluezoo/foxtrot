@@ -29,6 +29,7 @@
 #include <foxtrot/crypto.h>
 
 #include "gettext.h"
+#include "internal.h"
 
 /* The oldest libgcrypt we run on.  1.12.0 has the final ML-KEM; but before
    1.12.3 a public key with an awkward Ed25519 point made gcry_pk_verify
@@ -60,12 +61,23 @@ gf_ct_equal (const void *a, const void *b, size_t n)
 }
 
 int
-gf_crypto_init (void)
+gfi_crypto_ready (void)
 {
+  if (!gcry_control (GCRYCTL_INITIALIZATION_FINISHED_P))
+    return GF_ERR_NOT_STARTED;
+  /* The version is checked here too: an application that initialized
+     libgcrypt itself need not have asked for a new enough one, and an
+     older one aborts the process on a peer's Ed25519 point, which is not
+     something a caller can catch.  */
+  return gcry_check_version (GF_MIN_GCRYPT) ? GF_OK : GF_ERR_CRYPTO;
+}
+
+int
+gf_crypto_start (enum gf_crypto_profile profile)
+{
+  if (profile != GF_CRYPTO_DEFAULT)
+    return GF_ERR_INVAL;
   gfi_i18n_init ();
-  /* Check even when the application finished initialization itself.  An
-     older libgcrypt aborts the process on a peer's Ed25519 point, and
-     that abort is not something a caller can catch.  */
   if (!gcry_check_version (GF_MIN_GCRYPT))
     return GF_ERR_CRYPTO;
   if (!gcry_control (GCRYCTL_INITIALIZATION_FINISHED_P))
@@ -76,7 +88,7 @@ gf_crypto_init (void)
 int
 gf_random (void *buf, size_t len)
 {
-  int r = gf_crypto_init ();
+  int r = gfi_crypto_ready ();
 
   if (r != GF_OK)
     return r;
@@ -116,7 +128,7 @@ int
 gf_hash_compute (enum gf_hash alg, const void *data, size_t len,
                  uint8_t *out, size_t outlen)
 {
-  int r = gf_crypto_init ();
+  int r = gfi_crypto_ready ();
 
   if (r != GF_OK)
     return r;
@@ -139,7 +151,7 @@ int
 gf_hash_new (gf_hash_ctx **out, enum gf_hash alg)
 {
   gf_hash_ctx *h;
-  int r = gf_crypto_init ();
+  int r = gfi_crypto_ready ();
 
   if (r != GF_OK)
     return r;

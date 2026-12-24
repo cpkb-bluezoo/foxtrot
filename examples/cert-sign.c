@@ -36,6 +36,7 @@
 # include <config.h>
 #endif
 
+#include <foxtrot/crypto.h>
 #include "example.h"
 
 int
@@ -52,6 +53,11 @@ main (int argc, char **argv)
   int rc;
   FILE *f;
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "cert-sign: cannot start the cryptographic library\n");
+      return 2;
+    }
   memset (&sp, 0, sizeof sp);
   sp.type = GF_CERT_USER;
   sp.serial = now;

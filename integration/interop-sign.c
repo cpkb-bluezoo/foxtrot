@@ -170,7 +170,7 @@ main (int argc, char **argv)
                "--id ID --principals A,B [options]\n");
       return 1;
     }
-  if (gf_crypto_init () != GF_OK)
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
     return 1;
   if (alg_name != NULL)
     {

@@ -46,6 +46,7 @@
 #include <netinet/in.h>
 
 #include "example.h"
+#include <foxtrot/crypto.h>
 #include <foxtrot/authkeys.h>
 
 struct serve
@@ -291,6 +292,11 @@ main (int argc, char **argv)
   char *text;
   size_t n, bad = 0;
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "ssh-serve: cannot start the cryptographic library\n");
+      return 2;
+    }
   for (i = 1; i < argc && strcmp (argv[i], "-p") == 0 && i + 1 < argc; i += 2)
     port = atoi (argv[i + 1]);
   if (argc - i != 2)

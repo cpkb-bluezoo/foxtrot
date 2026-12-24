@@ -1017,7 +1017,7 @@ test_roundtrip (void)
 int
 main (void)
 {
-  CHECK_EQ (gf_crypto_init (), GF_OK);
+  CHECK_EQ (gf_crypto_start (GF_CRYPTO_DEFAULT), GF_OK);
   test_identities_real ();
   test_identities_empty ();
   test_identities_malformed ();

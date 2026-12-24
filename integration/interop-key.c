@@ -155,7 +155,7 @@ main (int argc, char **argv)
       fprintf (stderr, "usage: interop-key decrypt|encrypt|roundtrip FILE PASSPHRASE [OUT]\n");
       return 2;
     }
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   text = slurp (argv[2], &n);
   if (text == NULL)
     return 1;

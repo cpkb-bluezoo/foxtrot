@@ -58,7 +58,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
 
   (void) argc;
   (void) argv;
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   for (i = 0; i < NKEYS; i++)
     {
       n = fuzz_unhex (vec_agent_signs[i].blob, b, sizeof b);

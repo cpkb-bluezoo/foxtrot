@@ -39,7 +39,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
 {
   (void) argc;
   (void) argv;
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   if (gf_kexinit_make (ours_client, sizeof ours_client, &nclient, 0, 1, NULL) != GF_OK
       || gf_kexinit_make (ours_server, sizeof ours_server, &nserver, 1, 1, NULL) != GF_OK)
     abort ();

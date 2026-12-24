@@ -30,6 +30,7 @@
 #include <foxtrot/wire.h>
 #include <foxtrot/key.h>
 #include <foxtrot/krl.h>
+#include "internal.h"
 
 #define KRL_MAGIC "SSHKRL\n"	/* And a NUL: eight bytes.  */
 #define KRL_FORMAT_VERSION 1
@@ -687,6 +688,7 @@ gf_krl_load (gf_krl *k, const uint8_t *data, size_t len)
   struct ctx c;
   int rc;
 
+  GFI_NEED_CRYPTO ();
   if (k == NULL || (data == NULL && len > 0))
     return GF_ERR_INVAL;
   if (len > GF_KRL_MAX_SIZE)
@@ -710,9 +712,11 @@ blob_revoked (const gf_krl *k, const uint8_t *b, size_t n, int *err)
 {
   uint8_t h1[20], h2[32];
 
-  if (gf_crypto_init () != GF_OK)
+  int r = gfi_crypto_ready ();
+
+  if (r != GF_OK)
     {
-      *err = GF_ERR_CRYPTO;
+      *err = r;
       return 0;
     }
   gcry_md_hash_buffer (GCRY_MD_SHA1, h1, b, n);

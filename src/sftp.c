@@ -336,22 +336,29 @@ rd_handle (gf_reader *r, gf_slice *s)
 /* Extensions, shared                                                 */
 /* ------------------------------------------------------------------ */
 
+/* The extensions this library knows, with the versions OpenSSH
+   advertises.  */
+#define EXTENSIONS(X) \
+  X (POSIX_RENAME, "1") \
+  X (STATVFS, "2") \
+  X (FSTATVFS, "2") \
+  X (HARDLINK, "1") \
+  X (FSYNC, "1") \
+  X (LSETSTAT, "1") \
+  X (LIMITS, "1") \
+  X (EXPAND_PATH, "1") \
+  X (COPY_DATA, "1") \
+  X (USERS_GROUPS, "1")
+
+#define EXT_ENTRY(name, version) \
+  { GF_SFTP_EXT_##name, version, GF_SFTPX_##name },
 static const struct
 {
   const char *name;
   const char *version;
   enum gf_sftp_ext ext;
 } ext_table[] = {
-  { GF_SFTP_EXT_POSIX_RENAME, "1", GF_SFTPX_POSIX_RENAME },
-  { GF_SFTP_EXT_STATVFS, "2", GF_SFTPX_STATVFS },
-  { GF_SFTP_EXT_FSTATVFS, "2", GF_SFTPX_FSTATVFS },
-  { GF_SFTP_EXT_HARDLINK, "1", GF_SFTPX_HARDLINK },
-  { GF_SFTP_EXT_FSYNC, "1", GF_SFTPX_FSYNC },
-  { GF_SFTP_EXT_LSETSTAT, "1", GF_SFTPX_LSETSTAT },
-  { GF_SFTP_EXT_LIMITS, "1", GF_SFTPX_LIMITS },
-  { GF_SFTP_EXT_EXPAND_PATH, "1", GF_SFTPX_EXPAND_PATH },
-  { GF_SFTP_EXT_COPY_DATA, "1", GF_SFTPX_COPY_DATA },
-  { GF_SFTP_EXT_USERS_GROUPS, "1", GF_SFTPX_USERS_GROUPS }
+  EXTENSIONS (EXT_ENTRY)
 };
 #define NEXT (sizeof ext_table / sizeof ext_table[0])
 
@@ -362,15 +369,10 @@ static const struct
 const gf_sftp_extension *
 gf_sftp_standard_extensions (size_t *n)
 {
-  static gf_sftp_extension all[NEXT];
-  size_t i;
+#define PAIR(name, version) { GF_SFTP_EXT_##name, version },
+  static const gf_sftp_extension all[] = { EXTENSIONS (PAIR) };
+#undef PAIR
 
-  /* Built on each call from the constant table: the same each time.  */
-  for (i = 0; i < NEXT; i++)
-    {
-      all[i].name = ext_table[i].name;
-      all[i].data = ext_table[i].version;
-    }
   if (n)
     *n = NEXT;
   return all;

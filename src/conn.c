@@ -1115,14 +1115,12 @@ conn_new (gf_conn **out, int server, const gf_conn_config *config,
   size_t n;
   int r;
 
+  GFI_NEED_CRYPTO ();
   if (out == NULL || config == NULL || events == NULL || events->write == NULL
       || events->message == NULL)
     return GF_ERR_INVAL;
   if (server && (config->host_keys == NULL || config->nhost_keys == 0))
     return GF_ERR_INVAL;
-  r = gf_crypto_init ();
-  if (r != GF_OK)
-    return r;
   c = calloc (1, sizeof *c);
   if (c == NULL)
     return GF_ERR_NOMEM;

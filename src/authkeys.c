@@ -550,6 +550,7 @@ gf_authkeys_load (gf_authkeys *t, const char *text, size_t len, size_t *bad)
 {
   size_t i = 0, nbad = 0, lineno = 0;
 
+  GFI_NEED_CRYPTO ();
   if (t == NULL || (text == NULL && len > 0))
     return GF_ERR_INVAL;
   while (i < len)

@@ -27,6 +27,7 @@
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/packet.h>
+#include "internal.h"
 
 #define POLY_KEY_LEN 32
 #define CHACHA_KEY_LEN 32
@@ -93,6 +94,7 @@ gf_packet_set_keys (gf_packet *p, enum gf_dir dir, enum gf_cipher cipher,
 {
   struct gf_pkt_dir *d;
 
+  GFI_NEED_CRYPTO ();
   if (p == NULL || (dir != GF_DIR_READ && dir != GF_DIR_WRITE))
     return GF_ERR_INVAL;
   if (gf_cipher_key_len (cipher) == 0)

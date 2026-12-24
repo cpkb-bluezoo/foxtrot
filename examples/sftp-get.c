@@ -35,6 +35,7 @@
 # include <config.h>
 #endif
 
+#include <foxtrot/crypto.h>
 #include "example.h"
 
 #define CHUNK 32768
@@ -190,6 +191,11 @@ main (int argc, char **argv)
   int i;
   char *home = getenv ("HOME"), kh[1024];
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "sftp-get: cannot start the cryptographic library\n");
+      return 2;
+    }
   memset (&c, 0, sizeof c);
   memset (&g, 0, sizeof g);
   c.fd = -1;

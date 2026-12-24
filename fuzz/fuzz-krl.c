@@ -50,7 +50,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
 
   (void) argc;
   (void) argv;
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   if (gf_krl_new (&good) != GF_OK)
     abort ();
   n = fuzz_unhex (vec_krl_main, b, sizeof b);

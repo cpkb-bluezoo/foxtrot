@@ -29,8 +29,9 @@
    There is deliberately no MD5 and no SHA-1 here, and no HMAC: SSH
    integrity comes from AEAD ciphers only.
 
-   All functions return a gf_status.  Call gf_crypto_init once, before
-   creating threads, or let the first use do it.  */
+   All functions return a gf_status.  Call gf_crypto_start once, before
+   creating threads, or initialize libgcrypt yourself: nothing else in the
+   library starts it, so no two threads can race to.  */
 
 #ifndef FOXTROT_CRYPTO_H
 #define FOXTROT_CRYPTO_H
@@ -42,9 +43,31 @@
 extern "C" {
 #endif
 
-/* Initialize libgcrypt if the application has not already done so.
-   Idempotent.  Returns GF_OK or GF_ERR_CRYPTO (library too old).  */
-int gf_crypto_init (void);
+/* The set of algorithms the library runs: at present only the default,
+   which is everything its policy lists.  */
+enum gf_crypto_profile
+{
+  GF_CRYPTO_DEFAULT = 1
+};
+
+/* Start the crypto library under PROFILE, or find it started.  This is the
+   one call that is not safe to make from two threads at once, and it is made
+   once, before any other call that needs cryptography: until it, or the
+   application's own initialization of libgcrypt, has happened, every one of
+   them returns GF_ERR_NOT_STARTED and starts nothing.  Later calls do
+   nothing and may come from any thread.
+
+   An application that wants to set libgcrypt up differently initializes it
+   itself, and then needs no call to this at all.  The version of libgcrypt
+   is checked either way.
+
+   This call is also what tells gettext where the library's message
+   catalogues are.  An application that does not make it, and wants
+   translated messages, binds the "foxtrot" domain itself.
+
+   GF_ERR_INVAL for an unknown PROFILE, GF_ERR_CRYPTO if libgcrypt is too
+   old.  */
+int gf_crypto_start (enum gf_crypto_profile profile);
 
 /* Fill BUF with LEN cryptographically strong random bytes.  */
 int gf_random (void *buf, size_t len);

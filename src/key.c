@@ -522,7 +522,7 @@ gf_key_from_blob (gf_key **out, const uint8_t *blob, size_t len)
 
   if (out == NULL || blob == NULL)
     return GF_ERR_INVAL;
-  rc = gf_crypto_init ();
+  rc = gfi_crypto_ready ();
   if (rc != GF_OK)
     return rc;
   gf_reader_init (&r, blob, len);
@@ -625,7 +625,7 @@ gf_key_generate (gf_key **out, enum gf_keytype type, unsigned bits)
 
   if (out == NULL || type_name (type) == NULL)
     return GF_ERR_INVAL;
-  rc = gf_crypto_init ();
+  rc = gfi_crypto_ready ();
   if (rc != GF_OK)
     return rc;
   if (type == GF_KEY_RSA)
@@ -745,7 +745,7 @@ gf_key_sign (const gf_key *k, enum gf_sigalg alg, const uint8_t *data,
   signame = gf_sigalg_signature_name (alg);
   alg = gf_sigalg_base (alg);	/* A certificate signs as its key does.  */
   alg = crypto_alg (alg);
-  rc = gf_crypto_init ();
+  rc = gfi_crypto_ready ();
   if (rc != GF_OK)
     return rc;
 
@@ -910,7 +910,7 @@ verify_impl (const gf_key *k, enum gf_sigalg alg, const uint8_t *data,
   signame = gf_sigalg_signature_name (alg);
   alg = gf_sigalg_base (alg);
   sk = alg == GF_SIG_SK_ED25519 || alg == GF_SIG_SK_ECDSA_NISTP256;
-  rc = gf_crypto_init ();
+  rc = gfi_crypto_ready ();
   if (rc != GF_OK)
     return rc;
 
@@ -1535,7 +1535,7 @@ private_read (gf_key **out, const char *text, size_t len, const char *pass,
 
   if (out == NULL || text == NULL)
     return GF_ERR_INVAL;
-  rc = gf_crypto_init ();
+  rc = gfi_crypto_ready ();
   if (rc != GF_OK)
     return rc;
   rc = GF_ERR_ENCODING;
@@ -1746,6 +1746,7 @@ done:
 int
 gf_key_from_openssh_private (gf_key **out, const char *text, size_t len)
 {
+  GFI_NEED_CRYPTO ();
   return private_read (out, text, len, NULL, NULL, NULL);
 }
 

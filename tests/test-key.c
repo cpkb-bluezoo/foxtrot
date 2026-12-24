@@ -798,7 +798,7 @@ test_ed25519_odd_points (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   test_vectors ();
   test_ed25519_rfc8032 ();
   test_generate ();

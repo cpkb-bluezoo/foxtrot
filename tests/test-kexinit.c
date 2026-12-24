@@ -351,7 +351,7 @@ test_negotiate_refusals (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   test_make_and_parse ();
   test_make_prefs ();
   test_negotiate_defaults ();

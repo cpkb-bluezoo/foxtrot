@@ -8,6 +8,10 @@ foxtrot NEWS - history of user-visible changes.
 
 ** A timeout too long to add to the time no longer wraps round to one in the past.
 
+** Incompatible change: the library no longer starts libgcrypt on first use, and gf_crypto_init is gone.  Call gf_crypto_start (GF_CRYPTO_DEFAULT) once, before creating threads, or initialize libgcrypt yourself; until then whatever needs it returns the new status GF_ERR_NOT_STARTED.  Only gf_crypto_start names the directory of the message catalogues, so an application that does not call it and wants translated messages binds the "foxtrot" domain itself.
+
+** The library has no writable static data.
+
 * Noteworthy changes in release 0.0.1 (2026-11-28) [alpha]
 
 ** First release.  foxtrot is an SSH-2 engine that does no I/O: the application hands it the bytes it receives and writes those it is given back.  The API and ABI may still change.

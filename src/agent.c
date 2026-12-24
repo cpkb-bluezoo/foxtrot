@@ -28,6 +28,7 @@
 #include <foxtrot/policy.h>
 #include <foxtrot/key.h>
 #include <foxtrot/agent.h>
+#include "internal.h"
 
 #define SESSION_BIND "session-bind@openssh.com"
 
@@ -369,6 +370,7 @@ gf_agent_identities (const uint8_t *payload, size_t len,
   size_t nskipped = 0;
   int rc;
 
+  GFI_NEED_CRYPTO ();
   if (identity_cb == NULL)
     return GF_ERR_INVAL;
   if (skipped != NULL)

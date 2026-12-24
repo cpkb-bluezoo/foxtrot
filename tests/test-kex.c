@@ -209,7 +209,7 @@ test_hybrid_composition (void)
   };
   size_t i;
 
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   for (i = 0; i < sizeof v / sizeof v[0]; i++)
     {
       static uint8_t pq_pub[2000], pq_sec[4000], init[GF_KEX_MAX_INIT];
@@ -324,7 +324,7 @@ test_kat (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   test_sizes ();
   test_kat ();
   test_agreement ();

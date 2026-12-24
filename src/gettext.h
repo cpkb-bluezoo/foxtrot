@@ -35,7 +35,8 @@
 #define N_(msgid) (msgid)
 
 /* Bind the message domain to the installed catalogues.  Idempotent; called
-   from gf_crypto_init.  */
+   from gf_crypto_start, and nowhere else, so that an application's own
+   binding made after that is left alone.  */
 void gfi_i18n_init (void);
 
 #endif /* GF_GETTEXT_H */

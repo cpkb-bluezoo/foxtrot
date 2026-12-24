@@ -814,7 +814,7 @@ test_arguments (void)
 int
 main (void)
 {
-  CHECK_EQ (gf_crypto_init (), GF_OK);
+  CHECK_EQ (gf_crypto_start (GF_CRYPTO_DEFAULT), GF_OK);
   test_lines ();
   test_from ();
   test_expiry ();

@@ -934,7 +934,7 @@ test_preauth_rekey_refused (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   CHECK_EQ (gf_key_generate (&hostkey, GF_KEY_ED25519, 0), GF_OK);
   test_strict_kex_required ();
   test_terrapin ();

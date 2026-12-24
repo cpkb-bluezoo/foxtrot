@@ -179,6 +179,7 @@ gf_auth_server_new (gf_auth_server **out, const gf_auth_server_config *config,
   gf_auth_server *a;
   size_t i;
 
+  GFI_NEED_CRYPTO ();
   if (out == NULL || config == NULL || events == NULL || events->send == NULL
       || events->request == NULL || events->disconnect == NULL)
     return GF_ERR_INVAL;
@@ -804,6 +805,7 @@ gf_auth_client_new (gf_auth_client **out, const gf_auth_client_config *config,
   gf_auth_client *a;
   size_t i;
 
+  GFI_NEED_CRYPTO ();
   if (out == NULL || config == NULL || events == NULL || config->user == NULL
       || events->send == NULL || events->failed == NULL)
     return GF_ERR_INVAL;

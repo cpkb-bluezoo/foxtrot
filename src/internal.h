@@ -67,4 +67,18 @@ gfi_deadline (uint64_t now, uint64_t after)
   return after > UINT64_MAX - now ? UINT64_MAX : now + after;
 }
 
+/* GF_OK if libgcrypt has been started, by gf_crypto_start or by the
+   application, and is new enough; else GF_ERR_NOT_STARTED or
+   GF_ERR_CRYPTO.  It starts nothing.  */
+int gfi_crypto_ready (void);
+/* Return that from a function that cannot go on without.  */
+#define GFI_NEED_CRYPTO() \
+  do \
+    { \
+      int gfi_ready_ = gfi_crypto_ready (); \
+      if (gfi_ready_ != GF_OK) \
+        return gfi_ready_; \
+    } \
+  while (0)
+
 #endif /* GF_INTERNAL_H */

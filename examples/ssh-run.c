@@ -34,6 +34,7 @@
 # include <config.h>
 #endif
 
+#include <foxtrot/crypto.h>
 #include "example.h"
 
 struct run
@@ -162,6 +163,11 @@ main (int argc, char **argv)
   int i, rc;
   char *home = getenv ("HOME"), kh[1024];
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "ssh-run: cannot start the cryptographic library\n");
+      return 2;
+    }
   memset (&c, 0, sizeof c);
   memset (&r, 0, sizeof r);
   c.fd = -1;

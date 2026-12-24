@@ -31,6 +31,7 @@
 # include <config.h>
 #endif
 
+#include <foxtrot/crypto.h>
 #include <foxtrot/krl.h>
 
 #include "example.h"
@@ -43,6 +44,11 @@ main (int argc, char **argv)
   char *list;
   int i, status = 0, rc;
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "krl-check: cannot start the cryptographic library\n");
+      return 2;
+    }
   if (argc < 3)
     {
       fprintf (stderr, "usage: krl-check KRLFILE KEYFILE...\n");

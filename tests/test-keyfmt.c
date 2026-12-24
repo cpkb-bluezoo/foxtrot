@@ -1086,7 +1086,7 @@ pbes_make (const struct pbes *pb, const char *pass, struct buf *outer)
       }
     pl += padn;
   }
-  if (gf_crypto_init () != GF_OK
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK
       || gcry_kdf_derive (pass, strlen (pass), GCRY_KDF_PBKDF2, hash, salt,
                           pb->salt, pb->iter && pb->iter < 100000 ? pb->iter : 1, klen, key))
     return 0;
@@ -1514,7 +1514,7 @@ hot_art (void)
 int
 main (void)
 {
-  CHECK_EQ (gf_crypto_init (), GF_OK);
+  CHECK_EQ (gf_crypto_start (GF_CRYPTO_DEFAULT), GF_OK);
   test_read ();
   test_write ();
   test_encrypted ();

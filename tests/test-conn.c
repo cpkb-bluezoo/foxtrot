@@ -717,7 +717,7 @@ test_misuse (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   make_keys ();
   test_matrix ();
   test_chunks ();

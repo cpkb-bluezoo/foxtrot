@@ -928,7 +928,7 @@ test_wildmatch_via_principals (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   test_vectors ();
   test_fingerprints ();
   test_signing ();

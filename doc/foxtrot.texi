@@ -145,8 +145,15 @@ required: 1.12.0 is the first whose ML-KEM is the final FIPS 203, but before
 1.12.3 libgcrypt aborts the process when asked to verify with some Ed25519
 public keys, which a peer can choose, and before 1.12.4 its ECDH does not
 check the peer's point.  A library that makes a server's process die on a
-stranger's key is not one to run, so @code{gf_crypto_init} refuses an older
-libgcrypt at run time as @command{configure} does at build time.
+stranger's key is not one to run, so an older libgcrypt is refused at run
+time as @command{configure} refuses it at build time.
+
+@cindex gf_crypto_start
+@cindex initialization
+Nothing starts libgcrypt behind the application's back.  It calls
+@code{gf_crypto_start (GF_CRYPTO_DEFAULT)} once, before creating threads, or
+initializes libgcrypt itself; until then whatever needs it returns
+@code{GF_ERR_NOT_STARTED}.
 
 There is no MD5 and no SHA-1 for anything that authenticates or derives
 anything, not even for fingerprints (@samp{SHA256:}), and no HMAC in the
@@ -222,6 +229,7 @@ A server, in outline:
 gf_session_config cfg = @{ 0 @};
 gf_session_events ev = @{ 0 @};
 
+gf_crypto_start (GF_CRYPTO_DEFAULT);  /* once, before any threads */
 cfg.conn.host_keys = keys;  cfg.conn.nhost_keys = n;
 cfg.server_auth.methods = GF_AUTH_PUBLICKEY;
 ev.user = app;
@@ -1376,7 +1384,7 @@ them.  Stapled OCSP responses are evaluated.
 
 Every string a person might read is wrapped in @code{_()} and looked up in
 the @samp{foxtrot} domain; text sent to a peer is not translated.
-@code{gf_crypto_init} binds the domain to the installed catalogues.
+@code{gf_crypto_start} binds the domain to the installed catalogues.
 
 @node GNU Free Documentation License
 @appendix GNU Free Documentation License

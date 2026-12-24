@@ -1226,6 +1226,11 @@ main (int argc, char **argv)
   gf_key *ckey = NULL;		/* The key with its certificate.  */
   int i, r;
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "interop-client: cannot start the cryptographic library\n");
+      return 2;
+    }
   if (argc < 2)
     {
       fprintf (stderr, "usage: interop-client PORT [options]\n");

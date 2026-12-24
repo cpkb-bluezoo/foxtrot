@@ -209,7 +209,7 @@ gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len, gf_slice name)
 
   if (out == NULL || !gf_sigalg_is_x509 (alg))
     return GF_ERR_UNSUPPORTED;
-  rc = gf_crypto_init ();
+  rc = gfi_crypto_ready ();
   if (rc != GF_OK)
     return rc;
   gf_reader_init (&r, blob, len);

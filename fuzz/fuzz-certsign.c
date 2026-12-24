@@ -44,7 +44,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
 {
   (void) argc;
   (void) argv;
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   if (gf_key_generate (&ca, GF_KEY_ED25519, 0) != GF_OK
       || gf_key_generate (&subject, GF_KEY_ECDSA_P256, 0) != GF_OK
       || gf_key_generate (&rsa, GF_KEY_RSA, 2048) != GF_OK)

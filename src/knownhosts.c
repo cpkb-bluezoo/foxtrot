@@ -150,8 +150,10 @@ hmac_sha1 (const uint8_t *salt, const char *name, size_t n, uint8_t *out)
   size_t len = SALT_LEN;
   int rc = GF_OK;
 
-  if (gf_crypto_init () != GF_OK
-      || gcry_mac_open (&h, GCRY_MAC_HMAC_SHA1, 0, NULL))
+  rc = gfi_crypto_ready ();
+  if (rc != GF_OK)
+    return rc;
+  if (gcry_mac_open (&h, GCRY_MAC_HMAC_SHA1, 0, NULL))
     return GF_ERR_CRYPTO;
   if (gcry_mac_setkey (h, salt, SALT_LEN) || gcry_mac_write (h, name, n)
       || gcry_mac_read (h, out, &len) || len != SALT_LEN)
@@ -349,6 +351,7 @@ gf_knownhosts_load (gf_knownhosts *kh, const char *text, size_t len,
 {
   size_t i = 0, nbad = 0;
 
+  GFI_NEED_CRYPTO ();
   if (kh == NULL || (text == NULL && len > 0))
     return GF_ERR_INVAL;
   while (i < len)

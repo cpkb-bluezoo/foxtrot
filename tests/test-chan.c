@@ -1613,7 +1613,7 @@ test_extended_max_packet (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   test_open_data_close ();
   test_extended_max_packet ();
   test_flow_control ();

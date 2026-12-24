@@ -79,6 +79,7 @@
 #include <sys/types.h>
 #include <limits.h>
 
+#include <foxtrot/crypto.h>
 #include <foxtrot/session.h>
 #include <foxtrot/key.h>
 #include <foxtrot/policy.h>
@@ -1123,6 +1124,11 @@ main (int argc, char **argv)
   gf_session_config cfg;
   gf_session_events ev;
 
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+    {
+      fprintf (stderr, "interop-server: cannot start the cryptographic library\n");
+      return 2;
+    }
   if (argc < 3)
     {
       fprintf (stderr, "usage: interop-server HOSTKEY PORT [options]\n");

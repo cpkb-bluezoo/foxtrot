@@ -533,7 +533,7 @@ test_write (void)
 int
 main (void)
 {
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   test_read ();
   test_tamper_gcm ();
   test_refused_files ();

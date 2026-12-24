@@ -141,7 +141,7 @@ main (int argc, char **argv)
       puts ("no locale to translate into; skipping");
       return 77;
     }
-  if (gf_crypto_init () != GF_OK)
+  if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
     return 99;
   /* After the library has named its own directory.  */
   if (bindtextdomain ("foxtrot", argv[1]) == NULL)

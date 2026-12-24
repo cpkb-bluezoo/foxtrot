@@ -48,6 +48,8 @@ gf_strerror (int status)
     case GF_ERR_AUTH:		return _("authentication failed");
     case GF_ERR_AGAIN:		return _("try again after the next event");
     case GF_ERR_PASSPHRASE:	return _("wrong passphrase");
+    case GF_ERR_NOT_STARTED:
+      return _("the cryptographic library has not been started");
     default:			return _("unknown status");
     }
 }
@@ -56,13 +58,7 @@ void
 gfi_i18n_init (void)
 {
 #ifdef ENABLE_NLS
-  static int done;
-
-  if (!done)
-    {
-      bindtextdomain (GF_TEXTDOMAIN, LOCALEDIR);
-      bind_textdomain_codeset (GF_TEXTDOMAIN, "UTF-8");
-      done = 1;
-    }
+  bindtextdomain (GF_TEXTDOMAIN, LOCALEDIR);
+  bind_textdomain_codeset (GF_TEXTDOMAIN, "UTF-8");
 #endif
 }

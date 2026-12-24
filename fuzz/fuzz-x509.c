@@ -40,7 +40,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
 {
   (void) argc;
   (void) argv;
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
 #ifdef HAVE_GNUTLS
   {
     static uint8_t root[8192], inter[8192], crl[8192];

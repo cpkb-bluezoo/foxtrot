@@ -48,14 +48,15 @@ Output goes to the
 callback, which is required and may be called from inside any call.
 .IP \(bu 3
 Time is an argument.
-Calls take the current time in microseconds on any clock that does not go
-backwards.
+Calls take the current time as nanoseconds since the Unix epoch, on a clock
+that does not go backwards.
 .B gf_session_timeout
 says when the library next needs to be woken, and
 .B gf_session_on_timeout
 is what to call then.
-Certificates and revocation lists use the wall clock in seconds, supplied the
-same way.
+A server judges a user's certificate by the same time.
+The functions that check certificates and keys directly take seconds since
+the epoch.
 .IP \(bu 3
 Events are callbacks, set in a structure of function pointers and a
 .I user
@@ -142,6 +143,7 @@ gf_session_config cfg = { 0 };
 gf_session_events ev = { 0 };
 gf_session *s;
 
+gf_crypto_start (GF_CRYPTO_DEFAULT);    /* once, before any threads */
 cfg.client_auth.user = "alice";
 cfg.client_auth.keys = keys;            /* with private parts */
 cfg.client_auth.nkeys = 1;
@@ -150,10 +152,10 @@ ev.write = my_write;                    /* send these bytes */
 ev.host_key = my_host_key;              /* trust this key?  0 for yes */
 ev.authenticated = my_ready;            /* open a channel here */
 gf_session_client_new (&s, &cfg, &ev);
-gf_session_start (s, now_us ());
-/* then: whatever arrives goes to gf_session_receive (s, now_us (),
+gf_session_start (s, now_ns ());
+/* then: whatever arrives goes to gf_session_receive (s, now_ns (),
    data, len); and when gf_session_timeout (s) passes,
-   gf_session_on_timeout (s, now_us ()). */
+   gf_session_on_timeout (s, now_ns ()). */
 .fi
 .PP
 A client with no
@@ -176,8 +178,8 @@ protect them: the hashed names of known_hosts, OCSP responder names, and the
 hashes in revocation lists.
 .PP
 The library needs libgcrypt 1.12.4 or later (earlier versions can be made to
-abort the process by a peer's Ed25519 key), checked when it is built and when
-it is first used.
+abort the process by a peer's Ed25519 key), checked when it is built and at
+run time.
 GnuTLS is optional, for X.509 keys.
 The complete statement is the chapter
 .I Security policy

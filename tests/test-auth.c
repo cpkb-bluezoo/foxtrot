@@ -2866,7 +2866,7 @@ main (void)
 {
   size_t i;
 
-  gf_crypto_init ();
+  gf_crypto_start (GF_CRYPTO_DEFAULT);
   CHECK_EQ (gf_key_generate (&hostkey, GF_KEY_ED25519, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&ukeys[0], GF_KEY_ED25519, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&ukeys[1], GF_KEY_ECDSA_P256, 0), GF_OK);
