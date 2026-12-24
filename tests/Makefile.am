@@ -43,7 +43,7 @@ EXTRA_DIST = tst-util.h tst-pair.h vectors-packet.h gen-packet-vectors.py \
   vectors-sk.h gen-sk-vectors.py \
   vectors-skfile.h gen-skfile-vectors.py \
   vectors-keyfile.h gen-keyfile-vectors.py \
-  vectors-x509.h gen-x509-vectors.py \
+  vectors-x509.h vectors-x509-strict.h gen-x509-vectors.py gen-x509-strict-vectors.py \
   vectors-krl.h gen-krl-vectors.py \
   vectors-keyfmt.h gen-keyfmt-vectors.py \
   vectors-agent.h gen-agent-vectors.py vecnotice.py

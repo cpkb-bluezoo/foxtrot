@@ -87,7 +87,7 @@ gf_x509_ocsp_response (const gf_key *k, size_t i, const uint8_t **der,
   return GF_OK;
 }
 
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
 
 #define MAX_DER 16384
 #define MAX_OCSP 8
@@ -767,7 +767,7 @@ gf_x509_san (const gf_key *key, size_t *pos, int *type, char *out, size_t cap)
   return found;
 }
 
-#else /* !HAVE_GNUTLS */
+#else /* !HAVE_X509 */
 
 int
 gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len, gf_slice name)

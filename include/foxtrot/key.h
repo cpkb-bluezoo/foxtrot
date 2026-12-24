@@ -21,8 +21,7 @@
 
    Key types are Ed25519, ECDSA over NIST P-256 and P-384, and RSA of at
    least GF_MIN_RSA_BITS bits.  Everything is the crypto library's; no X.509
-   is involved (RFC 6187 keys, if they come, will sit behind the same
-   interface with the GnuTLS backend).
+   is involved in them (chains of those are x509.h's).
 
    What is refused, and where:
      - gf_key_from_blob refuses an RSA key under GF_MIN_RSA_BITS or over

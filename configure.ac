@@ -67,6 +67,33 @@ AM_GNU_GETTEXT_VERSION([0.21])
 
 PKG_PROG_PKG_CONFIG
 
+dnl AWS-LC is one library for both backends.  Its pkg-config file is called
+dnl libcrypto, as OpenSSL's is, so PKG_CONFIG_PATH has to name AWS-LC's
+dnl first.  The declarations checked are ones OpenSSL does not have, so that
+dnl it is never taken for it.
+AC_DEFUN([GF_FIND_AWSLC],
+  [AS_IF([test "x$gf_found_awslc" != xyes],
+     [PKG_CHECK_MODULES([AWSLC], [libcrypto], [],
+        [AC_MSG_ERROR([AWS-LC not found (its libcrypto.pc must be on PKG_CONFIG_PATH)])])
+      gf_save_CPPFLAGS=$CPPFLAGS
+      CPPFLAGS="$CPPFLAGS $AWSLC_CFLAGS"
+      AC_CHECK_DECLS([AWSLC_API_VERSION, NID_MLKEM768,
+                      EVP_PKEY_CTX_kem_set_params,
+                      RSA_new_private_key_large_e, ASN1_TIME_to_posix],
+        [], [AC_MSG_ERROR([the libcrypto found is not a recent AWS-LC, with ML-KEM])],
+        [[#include <openssl/asn1.h>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/nid.h>
+#include <openssl/rsa.h>]])
+      CPPFLAGS=$gf_save_CPPFLAGS
+      dnl A static libcrypto of AWS-LC wants the thread library.
+      gf_save_LIBS=$LIBS
+      AC_SEARCH_LIBS([pthread_create], [pthread])
+      gf_awslc_libs="$AWSLC_LIBS $LIBS"
+      LIBS=$gf_save_LIBS
+      gf_found_awslc=yes])])
+
 dnl The crypto backend.  We never implement a cipher, hash, KEM or signature
 dnl scheme ourselves: everything asked of a crypto library is named in
 dnl src/backend.h, and one file implements that for one library.
@@ -98,29 +125,9 @@ AS_CASE([$with_crypto],
      CRYPTO_LIBS=$LIBGCRYPT_LIBS
      CRYPTO_PC_REQUIRES=libgcrypt],
   [awslc],
-    [dnl Its pkg-config file is called libcrypto, as OpenSSL's is, so
-     dnl PKG_CONFIG_PATH has to name AWS-LC's first.  The declarations
-     dnl checked are ones OpenSSL does not have, so that it is never taken
-     dnl for it.
-     PKG_CHECK_MODULES([AWSLC], [libcrypto], [],
-       [AC_MSG_ERROR([AWS-LC not found (its libcrypto.pc must be on PKG_CONFIG_PATH)])])
-     gf_save_CPPFLAGS=$CPPFLAGS
-     CPPFLAGS="$CPPFLAGS $AWSLC_CFLAGS"
-     AC_CHECK_DECLS([AWSLC_API_VERSION, NID_MLKEM768,
-                     EVP_PKEY_CTX_kem_set_params,
-                     RSA_new_private_key_large_e],
-       [], [AC_MSG_ERROR([the libcrypto found is not a recent AWS-LC, with ML-KEM])],
-       [[#include <openssl/crypto.h>
-#include <openssl/evp.h>
-#include <openssl/nid.h>
-#include <openssl/rsa.h>]])
-     CPPFLAGS=$gf_save_CPPFLAGS
-     dnl A static libcrypto of AWS-LC wants the thread library.
-     gf_save_LIBS=$LIBS
-     AC_SEARCH_LIBS([pthread_create], [pthread])
+    [GF_FIND_AWSLC
      CRYPTO_CFLAGS=$AWSLC_CFLAGS
-     CRYPTO_LIBS="$AWSLC_LIBS $LIBS"
-     LIBS=$gf_save_LIBS
+     CRYPTO_LIBS=$gf_awslc_libs
      CRYPTO_PC_REQUIRES=libcrypto],
   [AC_MSG_ERROR([unknown crypto backend '$with_crypto' (known: gcrypt, awslc)])])
 dnl For the integration scripts, which ask a peer for algorithms by name.
@@ -134,25 +141,53 @@ AM_CONDITIONAL([CRYPTO_GCRYPT], [test "x$with_crypto" = xgcrypt])
 AM_CONDITIONAL([CRYPTO_AWSLC], [test "x$with_crypto" = xawslc])
 AM_CONDITIONAL([HAVE_LIBGCRYPT], [test "x$have_libgcrypt" = xyes])
 
-dnl Certificates.  Plain SSH keys and OpenSSH certificates need nothing but
-dnl the crypto library.  GnuTLS is for the X.509 host key and user key formats of
-dnl RFC 6187 (x509.h): chain parsing and validation.  Without it those keys
-dnl are not available.
+dnl The X.509 backend, for the host key and user key formats of RFC 6187
+dnl (x509.h): chain parsing and validation.  Plain SSH keys and OpenSSH
+dnl certificates need none; without one, X.509 keys are not available.
+AC_ARG_WITH([x509],
+  [AS_HELP_STRING([--with-x509=LIB],
+     [library for X.509 keys (RFC 6187): gnutls, awslc or no
+      @<:@default=awslc with --with-crypto=awslc, else gnutls if found@:>@])],
+  [], [with_x509=default])
+dnl The option's earlier form.
 AC_ARG_WITH([gnutls],
-  [AS_HELP_STRING([--with-gnutls],
-     [use GnuTLS for X.509 keys (RFC 6187) @<:@default=check@:>@])],
-  [], [with_gnutls=check])
-have_gnutls=no
-AS_IF([test "x$with_gnutls" != xno],
-  [PKG_CHECK_MODULES([GNUTLS], [gnutls >= 3.8.0],
-     [have_gnutls=yes
-      AC_DEFINE([HAVE_GNUTLS], [1], [Define to use the GnuTLS trust backend])],
-     [AS_IF([test "x$with_gnutls" = xyes],
-        [AC_MSG_ERROR([GnuTLS >= 3.8.0 not found])])])])
-GNUTLS_PC_REQUIRES=
-AS_IF([test "x$have_gnutls" = xyes], [GNUTLS_PC_REQUIRES=gnutls])
-AC_SUBST([GNUTLS_PC_REQUIRES])
-AM_CONDITIONAL([HAVE_GNUTLS], [test "x$have_gnutls" = xyes])
+  [AS_HELP_STRING([--without-gnutls], [the same as --with-x509=no])],
+  [], [with_gnutls=unset])
+AS_IF([test "x$with_x509" = xdefault],
+  [AS_CASE([$with_gnutls],
+     [no], [with_x509=no],
+     [yes], [with_x509=gnutls],
+     [AS_IF([test "x$with_crypto" = xawslc], [with_x509=awslc],
+        [with_x509=check])])])
+X509_CFLAGS=
+X509_LIBS=
+X509_PC_REQUIRES=
+AS_CASE([$with_x509],
+  [gnutls|check],
+    [PKG_CHECK_MODULES([GNUTLS], [gnutls >= 3.8.0],
+       [with_x509=gnutls
+        X509_CFLAGS=$GNUTLS_CFLAGS
+        X509_LIBS=$GNUTLS_LIBS
+        X509_PC_REQUIRES=gnutls],
+       [AS_IF([test "x$with_x509" = xgnutls],
+          [AC_MSG_ERROR([GnuTLS >= 3.8.0 not found])])
+        with_x509=no])],
+  [awslc],
+    [GF_FIND_AWSLC
+     dnl With AWS-LC for both, the crypto backend has named it already.
+     AS_IF([test "x$with_crypto" != xawslc],
+       [X509_CFLAGS=$AWSLC_CFLAGS
+        X509_LIBS=$gf_awslc_libs
+        X509_PC_REQUIRES=libcrypto])],
+  [no], [],
+  [AC_MSG_ERROR([unknown X.509 backend '$with_x509' (known: gnutls, awslc, no)])])
+AS_IF([test "x$with_x509" != xno],
+  [AC_DEFINE([HAVE_X509], [1], [Define if there is an X.509 backend])])
+AC_SUBST([X509_CFLAGS])
+AC_SUBST([X509_LIBS])
+AC_SUBST([X509_PC_REQUIRES])
+AM_CONDITIONAL([X509_GNUTLS], [test "x$with_x509" = xgnutls])
+AM_CONDITIONAL([X509_AWSLC], [test "x$with_x509" = xawslc])
 
 dnl Warnings.  foxtrot is expected to build with zero warnings.
 AC_ARG_ENABLE([warnings],

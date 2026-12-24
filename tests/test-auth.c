@@ -29,7 +29,7 @@
 
 #include "tst-pair.h"
 #include "vectors-cert.h"
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
 # include "vectors-x509.h"
 #endif
 
@@ -2618,7 +2618,7 @@ test_security_key_client (void)
     }
 }
 
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
 /* ---------------------------------------------------------------- */
 /* X.509 chains                                                       */
 /* ---------------------------------------------------------------- */
@@ -2738,7 +2738,7 @@ test_x509 (void)
   gf_x509_trust_free (root);
   gf_x509_trust_free (other);
 }
-#endif /* HAVE_GNUTLS */
+#endif /* HAVE_X509 */
 
 /* A revocation list in the configuration: revoked keys and certificates get
    no further than the machine, the others are unaffected.  */
@@ -2891,7 +2891,7 @@ main (void)
   test_security_keys ();
   test_security_key_client ();
   test_external_signer ();
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   test_x509 ();
 #endif
   for (i = 0; i < 4; i++)

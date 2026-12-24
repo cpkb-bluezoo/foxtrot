@@ -38,7 +38,7 @@
 # include <foxtrot/x509.h>
 
 # include "vectors-cert.h"
-# ifdef HAVE_GNUTLS
+# ifdef HAVE_X509
 #  include "vectors-x509.h"
 # endif
 
@@ -90,7 +90,7 @@ certificate (const char *what, const char *hex, int type, uint64_t now)
   gf_key_free (k);
 }
 
-# ifdef HAVE_GNUTLS
+# ifdef HAVE_X509
 static void
 chain (const char *what, const gf_x509_trust *t, const char *hex,
        const char *name, uint64_t now)
@@ -155,7 +155,7 @@ main (int argc, char **argv)
                GF_CERT_HOST, NOW);
   certificate ("certificate with an unknown option",
                vec_unknown_critical_cert, GF_CERT_USER, NOW);
-# ifdef HAVE_GNUTLS
+# ifdef HAVE_X509
   chains ();
 # endif
   return failures ? 1 : 0;

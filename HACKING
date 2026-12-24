@@ -71,8 +71,11 @@ Cryptography
 
 Never implement a primitive.  All cryptography and X.509 come through
 src/backend.h, which src/be_gcrypt.c implements with libgcrypt,
-src/be_awslc.c with AWS-LC and src/be_gnutls.c (X.509) with GnuTLS: no
-other file of the library includes their headers.  A change to the crypto
+src/be_awslc.c with AWS-LC, and for X.509 src/be_gnutls.c with GnuTLS and
+src/be_awslc_x509.c with AWS-LC: no other file of the library includes their
+headers.  A change to what is accepted in a chain goes into the tests that
+hold both X.509 backends to the same answer
+(tests/gen-x509-strict-vectors.py).  A change to the crypto
 backends is checked with --with-crypto=awslc too, against mainline and the
 FIPS branch.  A backend deals in bytes and opaque objects; SSH formats and
 policy, the rules for a certificate chain among them, stay outside it.

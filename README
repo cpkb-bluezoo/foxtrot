@@ -55,7 +55,7 @@ the critical options; the CA, the principals and the options are for the
 application, as is a revocation list (krl) and known_hosts or authorized_keys
 for who may sign what.
 
-X.509 chains (RFC 6187, through GnuTLS).  gf_x509_verify checks the chain
+X.509 chains (RFC 6187, through GnuTLS or AWS-LC).  gf_x509_verify checks the chain
 against a trust store the application builds; nothing is trusted by default
 and nothing is read from the system.  Every certificate must be in its
 dates, the chain must lead to a CA in the store with no MD5 or SHA-1
@@ -91,7 +91,7 @@ Alpha: the API and ABI may still change.  What exists today:
   keyfmt    other key formats: RFC 4716, PEM/DER (SPKI, PKCS#8 also under
             PBES2, PKCS#1, SEC1), PuTTY .ppk 3, and randomart; read
             from what openssl, ssh-keygen and puttygen write
-  x509      X.509 chains as keys (RFC 6187), through GnuTLS: parsing,
+  x509      X.509 chains as keys (RFC 6187): parsing,
             validation against a trust store, CRLs, names, purposes
   knownhosts  known_hosts files: patterns, hashed names, CAs, revocation,
             algorithm selection; agrees with ssh-keygen -F
@@ -128,7 +128,8 @@ Building
 --------
 
 Requires libgcrypt >= 1.12.4 (earlier versions abort on some Ed25519 keys a
-peer can send) or AWS-LC, and GnuTLS >= 3.8 for X.509 keys (optional).
+peer can send) or AWS-LC.  X.509 keys are optional, through GnuTLS >= 3.8 or
+AWS-LC.
 
   ./autogen.sh        # only when building from a repository checkout
   ./configure
@@ -146,6 +147,11 @@ ECDSA signatures are not deterministic.  Building against the FIPS branch
 does not by itself make an application FIPS compliant: foxtrot has no FIPS
 profile and uses what its policy lists, approved or not.  The tests that
 check foxtrot against libgcrypt are built if it is installed.
+
+--with-x509=gnutls, =awslc or =no chooses the library for X.509 keys; the
+default is AWS-LC when it is the crypto library, and otherwise GnuTLS if it
+is found.  Both refuse the same weak chains, but not every verdict is the
+same: see the manual.
 
 autogen.sh needs autoconf, automake, libtool and gettext (autopoint).
 The build is expected to be free of compiler warnings.  INSTALL, which a

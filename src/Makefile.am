@@ -53,14 +53,17 @@ endif
 if CRYPTO_AWSLC
 libfoxtrot_la_SOURCES += be_awslc.c
 endif
-if HAVE_GNUTLS
+if X509_GNUTLS
 libfoxtrot_la_SOURCES += be_gnutls.c
+endif
+if X509_AWSLC
+libfoxtrot_la_SOURCES += be_awslc_x509.c
 endif
 
 libfoxtrot_la_CPPFLAGS = -I$(top_srcdir)/include \
   -DLOCALEDIR=\"$(localedir)\"
-libfoxtrot_la_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS) $(CRYPTO_CFLAGS) $(GNUTLS_CFLAGS)
-libfoxtrot_la_LIBADD = $(CRYPTO_LIBS) $(GNUTLS_LIBS) $(LTLIBINTL)
+libfoxtrot_la_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS) $(CRYPTO_CFLAGS) $(X509_CFLAGS)
+libfoxtrot_la_LIBADD = $(CRYPTO_LIBS) $(X509_LIBS) $(LTLIBINTL)
 libfoxtrot_la_LDFLAGS = -version-info $(LIBFOXTROT_LTVERSION) \
   -export-symbols-regex '^gf_'
 

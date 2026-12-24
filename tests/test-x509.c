@@ -30,18 +30,19 @@
 #include <foxtrot/key.h>
 #include <foxtrot/x509.h>
 
-#ifndef HAVE_GNUTLS
+#ifndef HAVE_X509
 
 int
 main (void)
 {
-  return 77;			/* No X.509 without GnuTLS.  */
+  return 77;			/* No X.509 in this build.  */
 }
 
 #else
 
 #include "tst-util.h"
 #include "vectors-x509.h"
+#include "vectors-x509-strict.h"
 
 #define NOW 1700000000u
 #define BLOBMAX 16384
@@ -732,6 +733,61 @@ test_names (void)
   gf_key_free (s);
 }
 
+/* Refused, whatever the backend's words for why.  */
+#define REFUSED(t, blob) \
+  do { \
+    const char *why_ = NULL; \
+    int rc_ = check (t, blob, GF_X509_SERVER, NULL, NOW, &why_); \
+    if (rc_ != GF_ERR_HOSTKEY) \
+      fprintf (stderr, "%s:%d: %s: expected refusal, got %d\n", __FILE__, \
+               __LINE__, #blob, rc_); \
+    CHECK_EQ (rc_, GF_ERR_HOSTKEY); \
+  } while (0)
+
+/* Where libraries are known to differ (gen-x509-strict-vectors.py).  */
+static void
+test_backends_agree (void)
+{
+  const char *root[] = { vec_xs_root };
+  const char *rsa[] = { vec_xs_rsa_root };
+  const char *pathlen[] = { vec_xs_root_pathlen0 };
+  const char *tls[] = { vec_xs_root_tls_only };
+  const char *both[] = { vec_xs_old_root, vec_xs_root };
+  const char *own[] = { vec_xs_own };
+  gf_x509_trust *t = trust_with (root, 1), *rt = trust_with (rsa, 1);
+  gf_x509_trust *pt = trust_with (pathlen, 1), *tt = trust_with (tls, 1);
+  gf_x509_trust *bt = trust_with (both, 2), *ot = trust_with (own, 1);
+  static uint8_t d[BLOBMAX];
+  gf_key *k = NULL;
+  char text[256];
+
+  GOOD (t, vec_xs_plain, GF_X509_SERVER, NULL, NOW);
+  GOOD (rt, vec_xs_pss, GF_X509_SERVER, NULL, NOW);
+  REFUSED (rt, vec_xs_pss_sha1);
+  REFUSED (rt, vec_xs_pss_salt0);
+  REFUSED (t, vec_xs_k1);
+  REFUSED (pt, vec_xs_plain);
+  REFUSED (t, vec_xs_policy_constraints);
+  REFUSED (t, vec_xs_name_excluded);
+  REFUSED (t, vec_xs_ocsp_crit);
+  GOOD (tt, vec_xs_plain, GF_X509_SERVER, NULL, NOW);
+  GOOD (bt, vec_xs_plain, GF_X509_SERVER, NULL, NOW);
+  GOOD (ot, vec_xs_own_blob, GF_X509_SERVER, NULL, NOW);
+
+  CHECK_EQ (gf_key_from_blob (&k, d, unhex (vec_xs_subject, d, sizeof d)),
+            GF_OK);
+  CHECK_EQ (gf_x509_subject (k, text, sizeof text), GF_OK);
+  CHECK (strcmp (text, "EMAIL=e@x,surName=S,givenName=G,"
+                       "telephoneNumber=#0c0131,description=d,O=a\\, b") == 0);
+  gf_key_free (k);
+  gf_x509_trust_free (t);
+  gf_x509_trust_free (rt);
+  gf_x509_trust_free (pt);
+  gf_x509_trust_free (tt);
+  gf_x509_trust_free (bt);
+  gf_x509_trust_free (ot);
+}
+
 int
 main (void)
 {
@@ -743,7 +799,8 @@ main (void)
   test_verify ();
   test_ocsp ();
   test_names ();
+  test_backends_agree ();
   TST_DONE ();
 }
 
-#endif /* HAVE_GNUTLS */
+#endif /* HAVE_X509 */

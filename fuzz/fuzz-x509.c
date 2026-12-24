@@ -31,7 +31,7 @@
 #include "fuzz-common.h"
 #include "../tests/vectors-x509.h"
 
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
 static gf_x509_trust *trust, *strict;
 #endif
 
@@ -41,7 +41,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
   (void) argc;
   (void) argv;
   gf_crypto_start (GF_CRYPTO_DEFAULT);
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   {
     static uint8_t root[8192], inter[8192], crl[8192];
 
@@ -62,7 +62,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
 int
 LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
 {
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   gf_key *k = NULL;
   static const uint64_t times[] = { 1700000000, 0, 1500000000, 4000000000u };
   size_t i;
@@ -78,6 +78,18 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
         (void) gf_x509_verify (trust, k, GF_X509_CLIENT, NULL, times[i], &why);
         (void) gf_x509_verify (strict, k, GF_X509_SERVER, NULL, times[i], &why);
       }
+  if (gf_x509_chain_length (k) > 0)
+    {
+      char text[512];
+      size_t pos = 0;
+      int type;
+
+      (void) gf_x509_subject (k, text, sizeof text);
+      /* Once with little room, too.  */
+      (void) gf_x509_subject (k, text, 1 + data[size - 1] % 64);
+      while (gf_x509_san (k, &pos, &type, text, sizeof text) == 1)
+        ;
+    }
   gf_key_free (k);
 #else
   (void) data;

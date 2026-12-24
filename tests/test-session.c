@@ -28,7 +28,7 @@
 
 #include "tst-util.h"
 #include "vectors-cert.h"
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
 # include <foxtrot/x509.h>
 # include "vectors-x509.h"
 #endif
@@ -65,7 +65,7 @@ struct node
   int accept_cert;		/* Accept a certificate the library verified.  */
   int host_was_cert, host_cert_ok;
   int host_was_x509, host_x509_ok;
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   const gf_x509_trust *x509_trust;
 #endif
 
@@ -133,7 +133,7 @@ w_host_key (void *u, const gf_key *k)
   x->host_cert_ok = x->host_was_cert
     && gf_cert_check (k, GF_CERT_HOST, 1700000000, NULL) == GF_OK
     && gf_cert_has_principal (k, "www.example.org", 15, 1);
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   /* A chain is trusted when the store vouches for it as a server, by name. */
   if (gf_x509_chain_length (k) > 0)
     {
@@ -448,7 +448,7 @@ struct opts
   int no_channel_cb;
   int kbd;
   gf_key *host_key;		/* Instead of the plain one.  */
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   const gf_x509_trust *x509_trust;	/* The client's.  */
 #endif
   const gf_key *const *cas;	/* The server's trusted user CAs.  */
@@ -476,7 +476,7 @@ world_new (struct world *w, const struct opts *o)
   w->c.trust = o->client_trusts;
   w->c.signer = o->signer;
   w->c.sign_mode = o->sign_mode;
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   w->c.x509_trust = o->x509_trust;
 #endif
   memset (&cc, 0, sizeof cc);
@@ -1922,7 +1922,7 @@ test_external_signer (void)
   gf_key_free (pub);
 }
 
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
 /* An X.509 chain as the host key: the transport signs with the chain's key
    under the RFC 6187 algorithm and the client decides with the store.  */
 static gf_key *
@@ -2004,7 +2004,7 @@ test_x509_host_keys (void)
   gf_x509_trust_free (root);
   gf_x509_trust_free (other);
 }
-#endif /* HAVE_GNUTLS */
+#endif /* HAVE_X509 */
 
 int
 main (void)
@@ -2027,7 +2027,7 @@ main (void)
   test_cert_permissions ();
   test_restrict ();
   test_external_signer ();
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   test_x509_host_keys ();
 #endif
   gf_key_free (hostkey);

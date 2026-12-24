@@ -38,7 +38,7 @@
 
 static gf_key *ca, *user, *userpub, *hostkey;
 static uint8_t sid[32];
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
 static gf_x509_trust *trust;
 #endif
 
@@ -60,7 +60,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
       abort ();
   }
   memset (sid, 0x42, sizeof sid);
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   {
     static uint8_t root[8192];
 
@@ -183,7 +183,7 @@ fuzz_server (const uint8_t *data, size_t size)
   cfg.trusted_user_cas = cas;
   cfg.ntrusted_user_cas = 1;
   cfg.peer_address = "192.0.2.1";
-#ifdef HAVE_GNUTLS
+#ifdef HAVE_X509
   cfg.x509_trust = trust;
 #endif
   memset (&ev, 0, sizeof ev);

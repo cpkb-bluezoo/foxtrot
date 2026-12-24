@@ -107,7 +107,7 @@ PKCS#8, RFC 4716, PuTTY.
 .TP
 .BR foxtrot_knownhosts (3), " foxtrot_krl" (3), " foxtrot_x509" (3)
 Host key checking, key revocation lists, and X.509 chains as keys (RFC 6187,
-with GnuTLS).
+with GnuTLS or AWS-LC).
 .TP
 .BR foxtrot_agent (3)
 The messages of the ssh-agent protocol, for a client whose keys are in an
@@ -182,7 +182,7 @@ abort the process by a peer's Ed25519 key), checked when it is built and at
 run time, or AWS-LC.
 Built with AWS-LC it has no sntrup761x25519\-sha512 and does not read
 encrypted PuTTY key files.
-GnuTLS is optional, for X.509 keys.
+X.509 keys are optional, through GnuTLS or AWS-LC.
 The complete statement is the chapter
 .I Security policy
 of the manual.
