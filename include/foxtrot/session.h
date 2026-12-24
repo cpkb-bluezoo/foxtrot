@@ -96,8 +96,15 @@ typedef struct gf_session_events
   int (*established) (void *user, const gf_conn_info *info);
   /* A key exchange after the first is complete.  Optional.  */
   int (*rekeyed) (void *user, const gf_conn_info *info);
-  /* Client: trust this host key?  Return 0 to trust it.  */
+  /* Client: trust this host key?  Return 0 to trust it, or
+     GF_HOSTKEY_LATER and answer with gf_session_host_key_respond.  */
   int (*host_key) (void *user, const gf_key *key);
+  /* Server: sign for a host key that has no private part (conn.h has the
+     contract, as for its sign event); answer with
+     gf_session_host_sign_respond or _sign_fail.  Required for such a
+     key.  */
+  int (*host_sign) (void *user, const gf_key *key, enum gf_sigalg alg,
+                    gf_slice data);
   /* SSH_MSG_DEBUG from the peer.  The text is the peer's; sanitize it.  */
   void (*debug) (void *user, int always_display, gf_slice text);
   /* The peer did not understand our packet number SEQ.  */
@@ -195,6 +202,15 @@ int gf_session_on_timeout (gf_session *s, uint64_t now_ns);
 void gf_session_set_time (gf_session *s, uint64_t now_ns);
 int gf_session_disconnect (gf_session *s, uint64_t now_ns, uint32_t reason,
                            const char *description);
+
+/* The answers to host_sign and host_key, as gf_conn_sign_respond,
+   gf_conn_sign_fail and gf_conn_host_key_respond: they may be given from
+   inside the event or later.  They take the time of the last call that gave
+   one, so call gf_session_set_time first after a wait.  */
+int gf_session_host_sign_respond (gf_session *s, const uint8_t *sig,
+                                  size_t len);
+int gf_session_host_sign_fail (gf_session *s);
+int gf_session_host_key_respond (gf_session *s, enum gf_hostkey_answer answer);
 
 enum gf_session_phase gf_session_phase (const gf_session *s);
 /* The negotiated parameters; NULL before the key exchange completes.  */

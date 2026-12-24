@@ -340,6 +340,9 @@ cinit = (b'SSH-2.0-OpenSSH_9.6\r\n'
          + pkt(b'\x1e' + s(bytes(range(1, 33)))) + pkt(b'\x15') + bytes(100))
 add('conn', 'server-flight', b'\x01\x20' + cinit)
 add('conn', 'server-cut', b'\x01\x03' + cinit)
+# The host key signs later: what follows the exchange is held until then.
+add('conn', 'server-later', b'\x03\x20' + cinit)
+add('conn', 'server-later-cut', b'\x03\x03' + cinit)
 sinit = (b'SSH-2.0-sshd\r\n'
          + pkt(kexinit('curve25519-sha256,ext-info-s,kex-strict-s-v00@openssh.com', 'ssh-ed25519', 'chacha20-poly1305@openssh.com'))
          + pkt(b'\x1f' + s(b'\0' * 51) + s(bytes(range(1, 33))) + s(b'\0' * 83)) + pkt(b'\x15'))

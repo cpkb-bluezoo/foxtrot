@@ -146,6 +146,15 @@ typedef struct gf_conn_info
 				   change it.  */
 } gf_conn_info;
 
+/* What the host_key callback returns: 0 trusts the key, GF_HOSTKEY_LATER
+   puts the answer off, and anything else refuses it.  */
+enum gf_hostkey_answer
+{
+  GF_HOSTKEY_TRUST = 0,
+  GF_HOSTKEY_REFUSE = 1,
+  GF_HOSTKEY_LATER = 0x100
+};
+
 typedef struct gf_conn_events
 {
   void *user;
@@ -155,8 +164,24 @@ typedef struct gf_conn_events
   /* Client: the server presented KEY, and it proved possession by
      signing the exchange hash.  Return 0 to trust it.  This is where
      known_hosts or a trust-on-first-use policy goes.  Required for a
-     client: a connection with no callback refuses every host key.  */
+     client: a connection with no callback refuses every host key.
+
+     An answer that takes time (a question to the user, say) is put off by
+     returning GF_HOSTKEY_LATER and given to gf_conn_host_key_respond, from
+     inside the call or later.  KEY stays valid until then.  */
   int (*host_key) (void *user, const gf_key *key);
+  /* Server: sign DATA, the exchange hash, with ALG for the host key KEY,
+     which has no private part because it is in an agent, on a token or in
+     another process.  Return 0 to take the job, and answer with
+     gf_conn_sign_respond or gf_conn_sign_fail, inside the call or later;
+     DATA is valid only until you answer.  Return nonzero to say you cannot,
+     which fails the connection.  The signature is the whole blob (string
+     algorithm name, then the signature), as gf_key_sign makes it; for a
+     certificate the name inside is its key's.  It is checked against KEY
+     before it is sent.  Called for every key exchange, so also at a rekey.
+     Required if a host key has no private part.  */
+  int (*sign) (void *user, const gf_key *key, enum gf_sigalg alg,
+               gf_slice data);
   /* The first key exchange is complete; the keys are in use.  */
   int (*established) (void *user, const gf_conn_info *info);
   /* A rekey is complete.  Messages held back during it have been sent.  */
@@ -241,6 +266,24 @@ int gf_conn_start (gf_conn *c, uint64_t now_ns);
    the protocol allowed it).  */
 int gf_conn_receive (gf_conn *c, uint64_t now_ns, const uint8_t *data,
                      size_t len);
+
+/* Answer the sign or host_key event.  While one is waiting, bytes given to
+   gf_conn_receive are held, not read, up to a limit of 256 KiB, past which
+   the connection fails.  The key exchange's time limit (kex_timeout_ns) is
+   running meanwhile, so allow for a person who has to think.
+
+   Each returns GF_OK, having carried on with the exchange and read what
+   was held, or a negative status after which the connection is closed, as
+   gf_conn_receive does.  GF_ERR_STATE if nothing of that kind is waiting.
+   GF_ERR_INVAL for an empty or overlong signature, or GF_HOSTKEY_LATER, in
+   which case the event goes on waiting.  */
+int gf_conn_sign_respond (gf_conn *c, uint64_t now_ns, const uint8_t *sig,
+                          size_t len);
+/* The signature cannot be made: the connection fails (GF_ERR_HANDLER).  */
+int gf_conn_sign_fail (gf_conn *c, uint64_t now_ns);
+/* Anything but GF_HOSTKEY_TRUST refuses the key (GF_ERR_HOSTKEY).  */
+int gf_conn_host_key_respond (gf_conn *c, uint64_t now_ns,
+                              enum gf_hostkey_answer answer);
 
 /* The next time gf_conn_on_timeout is due, or UINT64_MAX for never.  */
 uint64_t gf_conn_timeout (const gf_conn *c);

@@ -74,6 +74,10 @@ struct node
   int close_error;
   uint32_t close_reason;
   int host_key_calls, trust;
+  int trust_later;		/* Client: answer the host key later.  */
+  int host_sign_calls, host_sign_inside;
+  uint8_t host_data[64];	/* Server: what is to be signed.  */
+  size_t host_data_len;
   int opens, confirmed, failed, requests, eofs, channel_closed;
   uint32_t fail_reason, last_id;
   uint8_t *rx;
@@ -121,6 +125,8 @@ w_host_key (void *u, const gf_key *k)
   struct node *x = u;
 
   x->host_key_calls++;
+  if (x->trust_later)
+    return GF_HOSTKEY_LATER;
   /* What a client does with a host certificate: it is for a host, it is good
      now, and it names the host we meant to reach.  */
   x->host_was_cert = gf_key_is_certificate (k);
@@ -450,6 +456,9 @@ struct opts
   const char *peer_address;
   const gf_key *signer;		/* The client's key is only public.  */
   int sign_mode;
+  /* The server's host key is only public: this signs for it.  */
+  int (*host_sign) (void *user, const gf_key *key, enum gf_sigalg alg,
+                    gf_slice data);
 };
 
 static void
@@ -521,6 +530,7 @@ world_new (struct world *w, const struct opts *o)
 
   se.user = &w->sv;
   se.write = w_write;
+  se.host_sign = o->host_sign;
   se.established = w_established;
   se.unimplemented = w_unimpl;
   se.auth_request = w_auth_request;
@@ -654,6 +664,104 @@ test_full_flow (void)
       CHECK_EQ (gf_session_phase (w.sv.s), GF_PHASE_CLOSED);
       world_free (&w);
     }
+}
+
+/* Sign what the host_sign event asked for with the host key.  */
+static int
+host_sign_answer (struct node *x)
+{
+  uint8_t sig[GF_SIG_MAX];
+  size_t n = 0;
+
+  CHECK_EQ (gf_key_sign (hostkey, GF_SIG_ED25519, x->host_data,
+                         x->host_data_len, sig, sizeof sig, &n), GF_OK);
+  return gf_session_host_sign_respond (x->s, sig, n);
+}
+
+static int
+w_host_sign (void *u, const gf_key *key, enum gf_sigalg alg, gf_slice data)
+{
+  struct node *x = u;
+
+  CHECK (!gf_key_has_private (key));
+  CHECK_EQ (alg, GF_SIG_ED25519);
+  CHECK (data.len <= sizeof x->host_data);
+  memcpy (x->host_data, data.data, data.len);
+  x->host_data_len = data.len;
+  x->host_sign_calls++;
+  if (x->host_sign_inside)
+    CHECK_EQ (host_sign_answer (x), GF_OK);
+  return 0;
+}
+
+/* The server's host key is elsewhere and the client's user has to be asked:
+   the session still gets as far as running its command.  */
+static void
+test_host_key_deferred (void)
+{
+  gf_key *pub = NULL;
+  size_t n;
+  const uint8_t *blob = gf_key_blob (hostkey, &n);
+  int inside;
+
+  CHECK_EQ (gf_key_from_blob (&pub, blob, n), GF_OK);
+  for (inside = 0; inside < 2; inside++)
+    {
+      struct world w;
+      struct opts o;
+
+      memset (&o, 0, sizeof o);
+      o.client_trusts = 1;
+      o.client_key = userkey;
+      o.host_key = pub;
+      o.host_sign = w_host_sign;
+
+      world_new (&w, &o);
+      w.c.trust_later = 1;
+      w.sv.host_sign_inside = inside;
+      run (&w);
+      CHECK_EQ (w.sv.host_sign_calls, 1);
+      if (!inside)
+        {
+          CHECK_EQ (w.c.host_key_calls, 0);
+          CHECK_EQ (gf_session_host_sign_respond (w.c.s, blob, n),
+                    GF_ERR_STATE);
+          CHECK_EQ (gf_session_host_sign_fail (w.c.s), GF_ERR_STATE);
+          CHECK_EQ (host_sign_answer (&w.sv), GF_OK);
+          pump (&w, 0);
+        }
+      CHECK_EQ (w.c.host_key_calls, 1);
+      CHECK_EQ (w.c.authenticated, 0);
+      CHECK_EQ (gf_session_phase (w.c.s), GF_PHASE_HANDSHAKE);
+      CHECK_EQ (gf_session_host_key_respond (w.sv.s, GF_HOSTKEY_TRUST),
+                GF_ERR_STATE);
+      CHECK_EQ (gf_session_host_key_respond (w.c.s, GF_HOSTKEY_TRUST), GF_OK);
+      pump (&w, 0);
+      CHECK_EQ (w.c.authenticated, 1);
+      CHECK_EQ (w.sv.authenticated, 1);
+      CHECK (w.c.rxn == 3 && memcmp (w.c.rx, "hi\n", 3) == 0);
+      CHECK_EQ (w.c.closed, 0);
+      CHECK_EQ (w.sv.closed, 0);
+      world_free (&w);
+    }
+
+  /* The signer gives up.  */
+  {
+    struct world w;
+    struct opts o;
+
+    memset (&o, 0, sizeof o);
+    o.client_trusts = 1;
+    o.host_key = pub;
+    o.host_sign = w_host_sign;
+    world_new (&w, &o);
+    run (&w);
+    CHECK_EQ (gf_session_host_sign_fail (w.sv.s), GF_ERR_HANDLER);
+    CHECK_EQ (w.sv.closed, 1);
+    CHECK_EQ (gf_session_phase (w.sv.s), GF_PHASE_CLOSED);
+    world_free (&w);
+  }
+  gf_key_free (pub);
 }
 
 static void
@@ -1907,6 +2015,7 @@ main (void)
   CHECK_EQ (gf_key_generate (&otherkey, GF_KEY_ECDSA_P256, 0), GF_OK);
   test_construction ();
   test_full_flow ();
+  test_host_key_deferred ();
   test_auth_variants ();
   test_routing ();
   test_policy ();

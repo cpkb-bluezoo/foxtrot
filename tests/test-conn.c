@@ -31,7 +31,8 @@
 
 #include "tst-pair.h"
 
-static gf_key *keys[4];		/* ed25519, p256, p384, rsa.  */
+#define NKEYS 4
+static gf_key *keys[NKEYS];	/* ed25519, p256, p384, rsa.  */
 
 static void
 make_keys (void)
@@ -674,6 +675,251 @@ test_endless_timeouts (void)
   pair_free (&p);
 }
 
+/* A public copy of KEY, as a server has whose private key is elsewhere.  */
+static gf_key *
+public_of (const gf_key *key)
+{
+  gf_key *pub = NULL;
+  size_t n;
+  const uint8_t *b = gf_key_blob (key, &n);
+
+  CHECK_EQ (gf_key_from_blob (&pub, b, n), GF_OK);
+  CHECK (!gf_key_has_private (pub));
+  return pub;
+}
+
+/* A pair whose server has only the public half of host key I and, if the
+   client is to think about it, asks later.  Started and pumped.  */
+static void
+deferred_pair (struct pair *p, gf_conn_config *cc, gf_conn_config *sc,
+               gf_key *const *hk, size_t i, int sign_mode, int later)
+{
+  tst_now = TST_EPOCH;
+  *cc = config (0, 0);
+  *sc = config (1, 1);
+  sc->host_keys = hk;
+  CHECK_EQ (pair_new (p, cc, sc), GF_OK);
+  p->sv.signer = keys[i];
+  p->sv.sign_mode = sign_mode;
+  p->cl.later = later;
+  pair_start (p);
+  pump (p, 0);
+}
+
+/* Messages still cross, both ways.  */
+static void
+check_traffic (struct pair *p)
+{
+  uint8_t m[100];
+  size_t n = mkmsg (m, 80, sizeof m, 9), before = p->sv.nmsgs;
+
+  CHECK_EQ (gf_conn_send (p->cl.c, tst_now, m, n), GF_OK);
+  CHECK_EQ (gf_conn_send (p->sv.c, tst_now, m, n), GF_OK);
+  pump (p, 0);
+  CHECK_EQ (p->sv.nmsgs, before + 1);
+}
+
+/* The host key signs elsewhere, in its own time.  */
+static void
+test_sign_later (void)
+{
+  size_t i;
+
+  for (i = 0; i < NKEYS; i++)
+    {
+      struct pair p;
+      gf_conn_config cc, sc;
+      gf_key *pub = public_of (keys[i]);
+      gf_key *hk[1] = { pub };
+      uint8_t junk[GF_SIG_MAX + 1] = { 0 };
+      uint8_t m[64];
+      size_t n = mkmsg (m, 80, sizeof m, 3);
+
+      deferred_pair (&p, &cc, &sc, hk, i, 0, 0);
+      CHECK_EQ (p.sv.sign_calls, 1);
+      CHECK_EQ (p.cl.established, 0);
+      CHECK_EQ (p.sv.established, 0);
+      CHECK_EQ (gf_conn_timeout (p.sv.c), tst_now + 60 * TST_SECOND);
+      /* Answers that are not answers leave it waiting.  */
+      CHECK_EQ (gf_conn_sign_respond (p.sv.c, tst_now, junk, 0), GF_ERR_INVAL);
+      CHECK_EQ (gf_conn_sign_respond (p.sv.c, tst_now, junk, sizeof junk),
+                GF_ERR_INVAL);
+      CHECK_EQ (gf_conn_host_key_respond (p.sv.c, tst_now, GF_HOSTKEY_TRUST),
+                GF_ERR_STATE);
+      CHECK_EQ (gf_conn_sign_respond (p.cl.c, tst_now, junk, 8), GF_ERR_STATE);
+      CHECK_EQ (end_sign_answer (&p.sv, keys[i]), GF_OK);
+      CHECK_EQ (gf_conn_sign_fail (p.sv.c, tst_now), GF_ERR_STATE);
+      pump (&p, 0);
+      expect_established (&p);
+      check_traffic (&p);
+
+      /* A rekey asks again; what is sent meanwhile is held and arrives.  */
+      pair_authenticate (&p);
+      CHECK_EQ (gf_conn_rekey (p.cl.c, tst_now), GF_OK);
+      pump (&p, 0);
+      CHECK_EQ (p.sv.sign_calls, 2);
+      CHECK_EQ (p.sv.rekeyed, 0);
+      CHECK_EQ (gf_conn_send (p.sv.c, tst_now, m, n), GF_OK);
+      CHECK_EQ (p.sv.out.len, 0);
+      CHECK_EQ (end_sign_answer (&p.sv, keys[i]), GF_OK);
+      pump (&p, 0);
+      CHECK_EQ (p.sv.rekeyed, 1);
+      CHECK_EQ (p.cl.rekeyed, 1);
+      CHECK (p.cl.nmsgs > 0 && msg_is (&p.cl.msgs[p.cl.nmsgs - 1], 80,
+                                       sizeof m, 3));
+      check_traffic (&p);
+      pair_free (&p);
+      gf_key_free (pub);
+    }
+}
+
+static void
+test_sign_answers (void)
+{
+  struct pair p;
+  gf_conn_config cc, sc;
+  gf_key *pub = public_of (keys[0]);
+  gf_key *hk[1] = { pub };
+  gf_conn_events ev;
+  struct end e;
+  gf_conn *c = NULL;
+
+  /* Answered from inside the event.  */
+  deferred_pair (&p, &cc, &sc, hk, 0, 1, 0);
+  expect_established (&p);
+  pair_free (&p);
+
+  /* The event says it cannot.  */
+  deferred_pair (&p, &cc, &sc, hk, 0, 2, 0);
+  CHECK_EQ (p.sv.closed, 1);
+  CHECK_EQ (p.sv.close_error, GF_ERR_HANDLER);
+  CHECK_EQ (p.cl.close_reason, GF_DISCONNECT_KEY_EXCHANGE_FAILED);
+  pair_free (&p);
+
+  /* The answer says it could not.  */
+  deferred_pair (&p, &cc, &sc, hk, 0, 0, 0);
+  CHECK_EQ (gf_conn_sign_fail (p.sv.c, tst_now), GF_ERR_HANDLER);
+  CHECK_EQ (p.sv.closed, 1);
+  CHECK_EQ (gf_conn_sign_fail (p.sv.c, tst_now), GF_ERR_CLOSED);
+  pair_free (&p);
+
+  /* A signature by some other key is not sent.  */
+  deferred_pair (&p, &cc, &sc, hk, 0, 0, 0);
+  {
+    gf_key *other = NULL;
+
+    CHECK_EQ (gf_key_generate (&other, GF_KEY_ED25519, 0), GF_OK);
+    CHECK_EQ (end_sign_answer (&p.sv, other), GF_ERR_CRYPTO);
+    gf_key_free (other);
+  }
+  CHECK_EQ (p.sv.closed, 1);
+  pump (&p, 0);
+  CHECK_EQ (p.cl.established, 0);
+  CHECK_EQ (p.cl.host_key_calls, 0);
+  pair_free (&p);
+
+  /* Nobody answers: the key exchange's time runs out.  */
+  deferred_pair (&p, &cc, &sc, hk, 0, 0, 0);
+  CHECK_EQ (gf_conn_on_timeout (p.sv.c, tst_now + 60 * TST_SECOND),
+            GF_ERR_TIMEOUT);
+  CHECK_EQ (gf_conn_sign_fail (p.sv.c, tst_now), GF_ERR_CLOSED);
+  pair_free (&p);
+
+  /* Without a signer a public key is no host key.  */
+  memset (&e, 0, sizeof e);
+  ev = end_events (&e);
+  CHECK_EQ (gf_conn_server_new (&c, &sc, &ev), GF_ERR_INVAL);
+  gf_key_free (pub);
+}
+
+/* The client thinks about the host key while the server carries on.  */
+static void
+test_host_key_later (void)
+{
+  struct pair p;
+  gf_conn_config cc = config (0, 0), sc = config (1, 1);
+  size_t chunk;
+
+  for (chunk = 0; chunk < 2; chunk++)
+    {
+      tst_now = TST_EPOCH;
+      CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
+      p.cl.later = 1;
+      pair_start (&p);
+      /* The server's NEWKEYS and EXT_INFO arrive, a byte at a time or all
+         at once, before the answer: they wait.  */
+      pump (&p, chunk);
+      CHECK_EQ (p.cl.host_key_calls, 1);
+      CHECK_EQ (p.cl.established, 0);
+      CHECK_EQ (p.cl.closed, 0);
+      CHECK_EQ (p.cl.out.len, 0);	/* No NEWKEYS yet.  */
+      CHECK_EQ (gf_conn_host_key_respond (p.cl.c, tst_now, GF_HOSTKEY_LATER),
+                GF_ERR_INVAL);
+      CHECK_EQ (gf_conn_host_key_respond (p.cl.c, tst_now, GF_HOSTKEY_TRUST),
+                GF_OK);
+      CHECK_EQ (p.cl.established, 1);
+      CHECK (p.cl.extension[0] != '\0');
+      pump (&p, chunk);
+      expect_established (&p);
+      CHECK_EQ (gf_conn_host_key_respond (p.cl.c, tst_now, GF_HOSTKEY_TRUST),
+                GF_ERR_STATE);
+      check_traffic (&p);
+      pair_free (&p);
+    }
+
+  /* No.  */
+  tst_now = TST_EPOCH;
+  CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
+  p.cl.later = 1;
+  pair_start (&p);
+  pump (&p, 0);
+  CHECK_EQ (gf_conn_host_key_respond (p.cl.c, tst_now, GF_HOSTKEY_REFUSE),
+            GF_ERR_HOSTKEY);
+  CHECK_EQ (p.cl.closed, 1);
+  CHECK_EQ (p.cl.established, 0);
+  pump (&p, 0);
+  CHECK_EQ (p.sv.close_reason, GF_DISCONNECT_HOST_KEY_NOT_VERIFIABLE);
+  pair_free (&p);
+
+  /* Both answers from inside the event.  */
+  for (chunk = 0; chunk < 2; chunk++)
+    {
+      CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
+      p.cl.later = p.cl.answer_inside = 1;
+      p.cl.trust = chunk == 0;
+      pair_start (&p);
+      pump (&p, 0);
+      CHECK_EQ (p.cl.established, chunk == 0);
+      CHECK_EQ (p.cl.closed, chunk != 0);
+      pair_free (&p);
+    }
+
+  /* Too long, and too much held.  */
+  CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
+  p.cl.later = 1;
+  pair_start (&p);
+  pump (&p, 0);
+  CHECK_EQ (gf_conn_on_timeout (p.cl.c, tst_now + 60 * TST_SECOND),
+            GF_ERR_TIMEOUT);
+  pair_free (&p);
+
+  CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
+  p.cl.later = 1;
+  pair_start (&p);
+  pump (&p, 0);
+  {
+    static uint8_t flood[65536];
+    int i, r = GF_OK;
+
+    for (i = 0; i < 5 && r == GF_OK; i++)
+      r = gf_conn_receive (p.cl.c, tst_now, flood, sizeof flood);
+    CHECK_EQ (r, GF_ERR_RANGE);
+    CHECK (i >= 4);
+  }
+  CHECK_EQ (p.cl.closed, 1);
+  pair_free (&p);
+}
+
 static void
 test_misuse (void)
 {
@@ -731,6 +977,9 @@ main (void)
   test_disconnect ();
   test_timeouts ();
   test_endless_timeouts ();
+  test_sign_later ();
+  test_sign_answers ();
+  test_host_key_later ();
   test_misuse ();
   {
     int i;

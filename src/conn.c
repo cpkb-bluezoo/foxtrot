@@ -39,6 +39,9 @@
    key exchange is under way.  */
 #define MAX_PEER_KEXINIT 16384
 #define MAX_PENDING (1024 * 1024)
+/* Input held while the application is asked something.  An honest peer has
+   next to nothing to say then.  */
+#define MAX_HELD (256 * 1024)
 
 #define SERVICE_USERAUTH "ssh-userauth"
 
@@ -48,6 +51,28 @@ enum state
   ST_IDENT,			/* Waiting for the peer's identification.  */
   ST_PACKETS,			/* Binary packets.  */
   ST_CLOSED
+};
+
+/* What the key exchange is waiting for.  */
+enum ask
+{
+  ASK_NONE,
+  ASK_SIGN,			/* Server: a host key signature.  */
+  ASK_HOST_KEY			/* Client: whether to trust the host key.  */
+};
+
+/* A key exchange stopped half way, for the application.  */
+struct held_kex
+{
+  gf_kex_secret k;
+  uint8_t h[GF_KEX_MAX_HASH];
+  size_t hlen;
+  uint8_t qs[GF_KEX_MAX_REPLY];	/* Server.  */
+  size_t qslen;
+  uint8_t sig[GF_SIG_MAX];	/* Server: the answer.  */
+  size_t siglen;
+  gf_key *key;			/* Client: the key in question.  */
+  int refused;			/* The answer: no.  */
 };
 
 struct pending_keys
@@ -106,6 +131,11 @@ struct gf_conn
 
   uint64_t kex_deadline, rekey_due;
 
+  enum ask ask;
+  int asking;			/* The callback that asks is running.  */
+  int answered;			/* ...and has been answered from inside it.  */
+  struct held_kex held;
+
   /* Application messages held during a key exchange: u32 length, bytes.  */
   uint8_t *pend;
   size_t pend_len, pend_cap;
@@ -159,10 +189,14 @@ send_packet (gf_conn *c, const uint8_t *payload, size_t len)
   return GF_OK;
 }
 
+static void discard_held (gf_conn *c);
+
 static void
 finish_close (gf_conn *c, int error)
 {
   c->st = ST_CLOSED;
+  if (!c->asking)
+    discard_held (c);
   if (!c->closed_called)
     {
       c->closed_called = 1;
@@ -280,8 +314,18 @@ server_sigalgs (const gf_conn *c, enum gf_sigalg *out, size_t cap)
 }
 
 static void
+discard_held (gf_conn *c)
+{
+  gf_key_free (c->held.key);
+  gf_wipe (&c->held, sizeof c->held);
+  c->ask = ASK_NONE;
+  c->answered = 0;
+}
+
+static void
 discard_kex (gf_conn *c)
 {
+  discard_held (c);
   free (c->our_kexinit);
   free (c->peer_kexinit);
   c->our_kexinit = c->peer_kexinit = NULL;
@@ -635,19 +679,62 @@ fill_transcript (const gf_conn *c, struct gf_kex_transcript *t)
 }
 
 /* Server: SSH_MSG_KEX_ECDH_INIT.  */
+/* Server: the host key has signed the exchange hash; reply and take the
+   keys into use.  */
+static int
+finish_kex_init (gf_conn *c, const uint8_t *sig, size_t siglen)
+{
+  const uint8_t *blob;
+  size_t bloblen, msgcap;
+  uint8_t *msg;
+  gf_writer w;
+  int r;
+
+  blob = gf_key_blob (c->sign_key, &bloblen);
+  msgcap = 1 + 12 + bloblen + c->held.qslen + siglen;
+  msg = malloc (msgcap);
+  if (msg == NULL)
+    return GF_ERR_NOMEM;
+  gf_writer_init (&w, msg, msgcap);
+  gf_wr_u8 (&w, GF_MSG_KEX_ECDH_REPLY);
+  gf_wr_string (&w, blob, bloblen);
+  gf_wr_string (&w, c->held.qs, c->held.qslen);
+  gf_wr_string (&w, sig, siglen);
+  r = gf_wr_status (&w) == GF_OK ? send_packet (c, msg, w.len) : GF_ERR_BUFSIZE;
+  free (msg);
+  keep_host_sig (c, sig, siglen);
+  if (r == GF_OK)
+    r = derive_keys (c, &c->held.k, c->held.h, c->held.hlen);
+  discard_held (c);
+  if (r == GF_OK)
+    r = after_newkeys_sent (c);
+  return r;
+}
+
+/* The application's answer to the sign event is in.  */
+static int
+sign_answered (gf_conn *c)
+{
+  c->ask = ASK_NONE;		/* It cannot be answered twice.  */
+  if (c->held.refused)
+    FAIL (c, GF_ERR_HANDLER, GF_DISCONNECT_KEY_EXCHANGE_FAILED);
+  if (gf_key_verify (c->sign_key, c->algs.hostkey, c->held.h, c->held.hlen,
+                     c->held.sig, c->held.siglen) != GF_OK)
+    FAIL (c, GF_ERR_CRYPTO, GF_DISCONNECT_KEY_EXCHANGE_FAILED);
+  return finish_kex_init (c, c->held.sig, c->held.siglen);
+}
+
+/* Server: SSH_MSG_KEX_ECDH_INIT.  */
 static int
 handle_kex_init (gf_conn *c, const uint8_t *p, size_t n)
 {
   gf_reader rd;
-  gf_slice qc;
-  uint8_t qs[GF_KEX_MAX_REPLY], h[GF_KEX_MAX_HASH], sig[GF_SIG_MAX];
-  uint8_t *msg = NULL;
-  size_t qslen, siglen, hlen, bloblen, msgcap;
-  gf_kex_secret k;
+  gf_slice qc, data;
   struct gf_kex_transcript t;
   const gf_key *key;
   const uint8_t *blob;
-  gf_writer w;
+  size_t bloblen, siglen;
+  uint8_t sig[GF_SIG_MAX];
   int r;
 
   if (!c->server || !c->got_kexinit || c->kex_done_msg)
@@ -660,8 +747,8 @@ handle_kex_init (gf_conn *c, const uint8_t *p, size_t n)
   key = find_host_key (c, c->algs.hostkey);
   if (key == NULL)
     FAIL (c, GF_ERR_UNSUPPORTED, GF_DISCONNECT_KEY_EXCHANGE_FAILED);
-  r = gf_kex_server_respond (c->algs.kex, qc.data, qc.len, qs, sizeof qs,
-                             &qslen, &k);
+  r = gf_kex_server_respond (c->algs.kex, qc.data, qc.len, c->held.qs,
+                             sizeof c->held.qs, &c->held.qslen, &c->held.k);
   if (r != GF_OK)
     FAIL (c, r == GF_ERR_ENCODING ? GF_ERR_PROTOCOL : r,
           GF_DISCONNECT_KEY_EXCHANGE_FAILED);
@@ -671,41 +758,61 @@ handle_kex_init (gf_conn *c, const uint8_t *p, size_t n)
   t.k_s.data = blob;
   t.k_s.len = bloblen;
   t.q_c = qc;
-  t.q_s.data = qs;
-  t.q_s.len = qslen;
-  hlen = gf_hash_size (gf_kex_hash (c->algs.kex));
-  r = gf_kex_exchange_hash (c->algs.kex, &t, &k, h, hlen);
-  if (r == GF_OK)
-    r = gf_key_sign (key, c->algs.hostkey, h, hlen, sig, sizeof sig, &siglen);
+  t.q_s.data = c->held.qs;
+  t.q_s.len = c->held.qslen;
+  c->held.hlen = gf_hash_size (gf_kex_hash (c->algs.kex));
+  r = gf_kex_exchange_hash (c->algs.kex, &t, &c->held.k, c->held.h,
+                            c->held.hlen);
   if (r != GF_OK)
+    return r;
+  c->sign_key = key;
+
+  if (gf_key_has_private (key))
     {
-      gf_wipe (&k, sizeof k);
-      return r;
+      r = gf_key_sign (key, c->algs.hostkey, c->held.h, c->held.hlen, sig,
+                       sizeof sig, &siglen);
+      return r != GF_OK ? r : finish_kex_init (c, sig, siglen);
     }
 
-  msgcap = 1 + 12 + bloblen + qslen + siglen;
-  msg = malloc (msgcap);
-  if (msg == NULL)
+  data.data = c->held.h;
+  data.len = c->held.hlen;
+  c->ask = ASK_SIGN;
+  c->asking = c->in_event = 1;
+  r = c->ev.sign (c->ev.user, key, c->algs.hostkey, data);
+  c->asking = c->in_event = 0;
+  if (c->st == ST_CLOSED)
     {
-      gf_wipe (&k, sizeof k);
-      return GF_ERR_NOMEM;
+      discard_held (c);
+      return GF_OK;
     }
-  gf_writer_init (&w, msg, msgcap);
-  gf_wr_u8 (&w, GF_MSG_KEX_ECDH_REPLY);
-  gf_wr_string (&w, blob, bloblen);
-  gf_wr_string (&w, qs, qslen);
-  gf_wr_string (&w, sig, siglen);
-  r = gf_wr_status (&w) == GF_OK ? send_packet (c, msg, w.len) : GF_ERR_BUFSIZE;
-  free (msg);
-  c->sign_key = key;
-  keep_host_sig (c, sig, siglen);
-  if (r == GF_OK)
-    r = derive_keys (c, &k, h, hlen);
-  gf_wipe (&k, sizeof k);
-  gf_wipe (h, sizeof h);
+  if (c->answered)
+    return sign_answered (c);
+  if (r != 0)
+    FAIL (c, GF_ERR_HANDLER, GF_DISCONNECT_KEY_EXCHANGE_FAILED);
+  return GF_OK;			/* Waiting.  */
+}
+
+/* Client: the server's host key is accepted; take the keys into use.  */
+static int
+finish_kex_reply (gf_conn *c)
+{
+  int r = derive_keys (c, &c->held.k, c->held.h, c->held.hlen);
+
+  discard_held (c);
   if (r == GF_OK)
     r = after_newkeys_sent (c);
   return r;
+}
+
+static int
+host_key_answered (gf_conn *c)
+{
+  c->ask = ASK_NONE;
+  if (c->held.refused)
+    FAIL (c, GF_ERR_HOSTKEY, GF_DISCONNECT_HOST_KEY_NOT_VERIFIABLE);
+  c->peer_key = c->held.key;
+  c->held.key = NULL;
+  return finish_kex_reply (c);
 }
 
 /* Client: SSH_MSG_KEX_ECDH_REPLY.  */
@@ -770,40 +877,41 @@ handle_kex_reply (gf_conn *c, const uint8_t *p, size_t n)
       FAIL (c, GF_ERR_HOSTKEY, GF_DISCONNECT_HOST_KEY_NOT_VERIFIABLE);
     }
 
-  if (c->first_kex)
-    {
-      keep_host_sig (c, sig.data, sig.len);
-      /* The application decides whether to trust the key; the signature
-         has shown that the server holds it.  */
-      c->in_event = 1;
-      r = c->ev.host_key ? c->ev.host_key (c->ev.user, key) : 1;
-      c->in_event = 0;
-      if (r != 0)
-        {
-          gf_key_free (key);
-          gf_wipe (&k, sizeof k);
-          FAIL (c, GF_ERR_HOSTKEY, GF_DISCONNECT_HOST_KEY_NOT_VERIFIABLE);
-        }
-      c->peer_key = key;
-    }
-  else
+  c->held.k = k;
+  gf_wipe (&k, sizeof k);
+  memcpy (c->held.h, h, hlen);
+  c->held.hlen = hlen;
+  gf_wipe (h, sizeof h);
+
+  if (!c->first_kex)
     {
       /* A rekey must present the same key.  */
       int same = gf_key_equal (key, c->peer_key);
 
       gf_key_free (key);
       if (!same)
-        {
-          gf_wipe (&k, sizeof k);
-          FAIL (c, GF_ERR_HOSTKEY, GF_DISCONNECT_HOST_KEY_NOT_VERIFIABLE);
-        }
+        FAIL (c, GF_ERR_HOSTKEY, GF_DISCONNECT_HOST_KEY_NOT_VERIFIABLE);
+      return finish_kex_reply (c);
     }
-  r = derive_keys (c, &k, h, hlen);
-  gf_wipe (&k, sizeof k);
-  gf_wipe (h, sizeof h);
-  if (r == GF_OK)
-    r = after_newkeys_sent (c);
-  return r;
+
+  keep_host_sig (c, sig.data, sig.len);
+  /* The application decides whether to trust the key; the signature has
+     shown that the server holds it.  */
+  c->held.key = key;
+  c->ask = ASK_HOST_KEY;
+  c->asking = c->in_event = 1;
+  r = c->ev.host_key ? c->ev.host_key (c->ev.user, key) : GF_HOSTKEY_REFUSE;
+  c->asking = c->in_event = 0;
+  if (c->st == ST_CLOSED)
+    {
+      discard_held (c);
+      return GF_OK;
+    }
+  if (r != GF_HOSTKEY_LATER)
+    c->held.refused = r != GF_HOSTKEY_TRUST;
+  else if (!c->answered)
+    return GF_OK;		/* Waiting.  */
+  return host_key_answered (c);
 }
 
 static int
@@ -1075,7 +1183,40 @@ on_packet (void *user, const uint8_t *payload, size_t len)
       c->fatal = r;
       return 1;
     }
-  return c->st == ST_CLOSED;
+  /* Stop reading while the application is asked something: what follows
+     may depend on the answer (the peer's NEWKEYS does).  */
+  return c->st == ST_CLOSED || c->ask != ASK_NONE;
+}
+
+/* Handle the whole packets in the buffer, up to the end or to a question for
+   the application.  */
+static int
+read_packets (gf_conn *c)
+{
+  uint8_t *b = c->rbuf;
+  size_t left = c->rlen;
+  int r = gf_packet_receive (&c->pkt, &b, &left, on_packet, c);
+
+  /* The packets just handled were plaintext, perhaps a password: do not
+     leave them in the buffer.  */
+  gf_wipe (c->rbuf, (size_t) (b - c->rbuf));
+  memmove (c->rbuf, b, left);
+  c->rlen = left;
+  if (r == GF_ERR_HANDLER)
+    {
+      if (c->st == ST_CLOSED)
+        return c->fatal == GF_OK ? GF_OK : fail (c, c->fatal);
+      if (c->fatal == GF_OK && c->ask != ASK_NONE)
+        return GF_OK;
+      return fail (c, c->fatal != GF_OK ? c->fatal : GF_ERR_HANDLER);
+    }
+  if (r != GF_OK && r != GF_NEED_MORE)
+    {
+      if (r == GF_ERR_ENCODING || r == GF_ERR_RANGE)
+        c->reason = GF_DISCONNECT_PROTOCOL_ERROR;
+      return fail (c, r);
+    }
+  return GF_OK;
 }
 
 /* Start a rekey if limits say so.  */
@@ -1121,6 +1262,9 @@ conn_new (gf_conn **out, int server, const gf_conn_config *config,
     return GF_ERR_INVAL;
   if (server && (config->host_keys == NULL || config->nhost_keys == 0))
     return GF_ERR_INVAL;
+  for (n = 0; server && events->sign == NULL && n < config->nhost_keys; n++)
+    if (!gf_key_has_private (config->host_keys[n]))
+      return GF_ERR_INVAL;
   c = calloc (1, sizeof *c);
   if (c == NULL)
     return GF_ERR_NOMEM;
@@ -1256,9 +1400,13 @@ gf_conn_receive (gf_conn *c, uint64_t now_ns, const uint8_t *data, size_t len)
 
   while (len > 0 && c->st == ST_PACKETS)
     {
-      size_t room, take, left;
-      uint8_t *b;
+      size_t room, take;
 
+      if (c->ask != ASK_NONE && len > MAX_HELD - c->rlen)
+        {
+          c->reason = GF_DISCONNECT_PROTOCOL_ERROR;
+          return fail (c, GF_ERR_RANGE);
+        }
       if (c->rlen == c->rcap)
         {
           r = grow (&c->rbuf, &c->rcap, c->rcap + 1);
@@ -1271,26 +1419,11 @@ gf_conn_receive (gf_conn *c, uint64_t now_ns, const uint8_t *data, size_t len)
       c->rlen += take;
       data += take;
       len -= take;
-
-      b = c->rbuf;
-      left = c->rlen;
-      r = gf_packet_receive (&c->pkt, &b, &left, on_packet, c);
-      /* The packets just handled were plaintext, perhaps a password:
-         do not leave them in the buffer.  */
-      gf_wipe (c->rbuf, (size_t) (b - c->rbuf));
-      memmove (c->rbuf, b, left);
-      c->rlen = left;
-      if (r == GF_ERR_HANDLER)
+      if (c->ask == ASK_NONE)
         {
-          if (c->st == ST_CLOSED)
-            return c->fatal == GF_OK ? GF_OK : fail (c, c->fatal);
-          return fail (c, c->fatal != GF_OK ? c->fatal : GF_ERR_HANDLER);
-        }
-      if (r != GF_OK && r != GF_NEED_MORE)
-        {
-          if (r == GF_ERR_ENCODING || r == GF_ERR_RANGE)
-            c->reason = GF_DISCONNECT_PROTOCOL_ERROR;
-          return fail (c, r);
+          r = read_packets (c);
+          if (r != GF_OK || c->st == ST_CLOSED)
+            return r;
         }
     }
   if (c->st == ST_PACKETS)
@@ -1300,6 +1433,98 @@ gf_conn_receive (gf_conn *c, uint64_t now_ns, const uint8_t *data, size_t len)
         return fail (c, r);
     }
   return c->st == ST_CLOSED && c->fatal ? c->fatal : GF_OK;
+}
+
+/* May an answer of kind WHAT be taken now?  */
+static int
+answerable (const gf_conn *c, enum ask what)
+{
+  if (c->st == ST_CLOSED)
+    return GF_ERR_CLOSED;
+  return c->ask == what && !c->answered ? GF_OK : GF_ERR_STATE;
+}
+
+/* Carry on from the answer: at once, or when the callback that asked has
+   returned.  */
+static int
+resume (gf_conn *c, int (*answered) (gf_conn *))
+{
+  int r;
+
+  if (c->asking)
+    {
+      c->answered = 1;
+      return GF_OK;
+    }
+  r = answered (c);
+  if (r != GF_OK)
+    return fail (c, r);
+  if (c->st == ST_PACKETS)
+    {
+      r = read_packets (c);
+      if (r != GF_OK)
+        return r;
+    }
+  if (c->st == ST_PACKETS)
+    {
+      r = maybe_rekey (c);
+      if (r != GF_OK)
+        return fail (c, r);
+    }
+  return c->st == ST_CLOSED && c->fatal ? c->fatal : GF_OK;
+}
+
+int
+gf_conn_sign_respond (gf_conn *c, uint64_t now_ns, const uint8_t *sig,
+                      size_t len)
+{
+  int r;
+
+  if (c == NULL)
+    return GF_ERR_INVAL;
+  r = answerable (c, ASK_SIGN);
+  if (r != GF_OK)
+    return r;
+  if (sig == NULL || len == 0 || len > sizeof c->held.sig)
+    return GF_ERR_INVAL;
+  c->now = now_ns;
+  memcpy (c->held.sig, sig, len);
+  c->held.siglen = len;
+  c->held.refused = 0;
+  return resume (c, sign_answered);
+}
+
+int
+gf_conn_sign_fail (gf_conn *c, uint64_t now_ns)
+{
+  int r;
+
+  if (c == NULL)
+    return GF_ERR_INVAL;
+  r = answerable (c, ASK_SIGN);
+  if (r != GF_OK)
+    return r;
+  c->now = now_ns;
+  c->held.refused = 1;
+  return resume (c, sign_answered);
+}
+
+int
+gf_conn_host_key_respond (gf_conn *c, uint64_t now_ns,
+                          enum gf_hostkey_answer answer)
+{
+  int r;
+
+  if (c == NULL)
+    return GF_ERR_INVAL;
+  r = answerable (c, ASK_HOST_KEY);
+  if (r != GF_OK)
+    return r;
+  if (answer == GF_HOSTKEY_LATER)
+    return GF_ERR_INVAL;
+  c->now = now_ns;
+  c->held.refused = answer != GF_HOSTKEY_TRUST;
+  return resume (c, host_key_answered);
 }
 
 uint64_t

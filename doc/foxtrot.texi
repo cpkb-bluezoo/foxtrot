@@ -180,6 +180,18 @@ all-or-nothing: no byte of it is delivered before its tag has verified.
 @code{gf_conn_receive} holds the partial tail internally and wipes each
 packet from its buffer after use.
 
+Two answers may take as long as a person or a device needs, so neither has
+to be given on the spot: a server's @code{sign} event, asked for a host key
+that has no private part here (@pxref{Keys elsewhere}), and a client's
+@code{host_key} event, which can return @code{GF_HOSTKEY_LATER}.  They are
+answered with @code{gf_conn_sign_respond} or @code{_sign_fail}, and with
+@code{gf_conn_host_key_respond}.  The key exchange stops meanwhile: bytes
+given to @code{gf_conn_receive} are held, at most 256 KiB of them, and are
+read when the answer comes, so a peer's DISCONNECT is not seen until then.
+The exchange's time limit, @code{kex_timeout_ns} (a minute unless set),
+keeps running.  Set it for the slowest answer you will wait for, and
+remember that the other end has time limits of its own.
+
 @node The session
 @section The session
 @cindex session
@@ -1025,6 +1037,15 @@ application is handed the exact bytes to sign and the algorithm, answers with
 @code{gf_auth_client_sign_respond} or @code{_sign_fail} inside the call or
 later, and the authentication goes on.  Through the session these are the
 @code{auth_sign} event and @code{gf_session_auth_sign_respond}.
+
+A server's host key can be elsewhere in the same way, on an HSM or with a
+process that holds the keys apart from the one facing the network.  Put the
+public key in @code{gf_conn_config.host_keys} and give the events a
+@code{sign} function; answer with @code{gf_conn_sign_respond} or
+@code{_sign_fail}.  It is asked at every key exchange, rekeys included.
+Through the session these are @code{host_sign} and
+@code{gf_session_host_sign_respond}.  The signature is checked against the
+public key, and one that does not verify ends the connection.
 
 @itemize @bullet
 @item

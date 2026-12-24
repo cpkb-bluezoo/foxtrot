@@ -51,6 +51,14 @@ struct end
   int close_error;
   uint32_t close_reason;
   int host_key_calls;
+  /* The host key signer, for a server whose key is only public.  */
+  const gf_key *signer;
+  int sign_calls, sign_mode;	/* 0 later, 1 inside the call, 2 refuse.  */
+  uint8_t sign_data[64];
+  size_t sign_data_len;
+  enum gf_sigalg sign_alg;
+  int later;			/* Client: put the host key answer off.  */
+  int answer_inside;		/* ...and give it before returning.  */
   struct msg *msgs;
   size_t nmsgs, capmsgs;
   char extension[256];
@@ -95,7 +103,44 @@ end_host_key (void *user, const gf_key *key)
 
   (void) key;
   e->host_key_calls++;
+  if (e->later)
+    {
+      if (e->answer_inside)
+        CHECK_EQ (gf_conn_host_key_respond (e->c, tst_now,
+                                            e->trust ? GF_HOSTKEY_TRUST
+                                                     : GF_HOSTKEY_REFUSE),
+                  GF_OK);
+      return GF_HOSTKEY_LATER;
+    }
   return e->trust ? 0 : 1;
+}
+
+/* Sign what the sign event asked for, with KEY, and answer.  */
+static inline int
+end_sign_answer (struct end *e, const gf_key *key)
+{
+  uint8_t sig[GF_SIG_MAX];
+  size_t n = 0;
+
+  CHECK_EQ (gf_key_sign (key, e->sign_alg, e->sign_data, e->sign_data_len,
+                         sig, sizeof sig, &n), GF_OK);
+  return gf_conn_sign_respond (e->c, tst_now, sig, n);
+}
+
+static int
+end_sign (void *user, const gf_key *key, enum gf_sigalg alg, gf_slice data)
+{
+  struct end *e = user;
+
+  e->sign_calls++;
+  CHECK (!gf_key_has_private (key));
+  CHECK (data.len <= sizeof e->sign_data);
+  memcpy (e->sign_data, data.data, data.len);
+  e->sign_data_len = data.len;
+  e->sign_alg = alg;
+  if (e->sign_mode == 1)
+    CHECK_EQ (end_sign_answer (e, e->signer), GF_OK);
+  return e->sign_mode == 2;
 }
 
 static int
@@ -243,6 +288,7 @@ pair_new (struct pair *p, const gf_conn_config *ccfg, const gf_conn_config *scfg
   se = end_events (&p->sv);
   if (pair_no_host_key_callback)
     ce.host_key = NULL;
+  se.sign = end_sign;
   r = gf_conn_client_new (&p->cl.c, ccfg, &ce);
   if (r != GF_OK)
     return r;

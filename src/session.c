@@ -544,6 +544,14 @@ cn_host_key (void *user, const gf_key *key)
 }
 
 static int
+cn_sign (void *user, const gf_key *key, enum gf_sigalg alg, gf_slice data)
+{
+  gf_session *s = user;
+
+  return s->ev.host_sign (s->ev.user, key, alg, data);
+}
+
+static int
 cn_established (void *user, const gf_conn_info *info)
 {
   gf_session *s = user;
@@ -706,6 +714,7 @@ session_new (gf_session **out, int server, const gf_session_config *config,
   ce.user = s;
   ce.write = cn_write;
   ce.host_key = cn_host_key;
+  ce.sign = events->host_sign ? cn_sign : NULL;
   ce.established = cn_established;
   ce.rekeyed = cn_rekeyed;
   ce.service_accepted = cn_service_accepted;
@@ -1006,6 +1015,34 @@ gf_session_auth_sign_fail (gf_session *s)
   if (s == NULL || s->server)
     return GF_ERR_STATE;
   return gf_auth_client_sign_fail (s->ac, s->now);
+}
+
+/* ------------------------------------------------------------------ */
+/* The host key                                                       */
+/* ------------------------------------------------------------------ */
+
+int
+gf_session_host_sign_respond (gf_session *s, const uint8_t *sig, size_t len)
+{
+  if (s == NULL || !s->server)
+    return GF_ERR_STATE;
+  return gf_conn_sign_respond (s->c, s->now, sig, len);
+}
+
+int
+gf_session_host_sign_fail (gf_session *s)
+{
+  if (s == NULL || !s->server)
+    return GF_ERR_STATE;
+  return gf_conn_sign_fail (s->c, s->now);
+}
+
+int
+gf_session_host_key_respond (gf_session *s, enum gf_hostkey_answer answer)
+{
+  if (s == NULL || s->server)
+    return GF_ERR_STATE;
+  return gf_conn_host_key_respond (s->c, s->now, answer);
 }
 
 /* ------------------------------------------------------------------ */
