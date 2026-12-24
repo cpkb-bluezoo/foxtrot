@@ -23,21 +23,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <gcrypt.h>
-
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 
 #include "gettext.h"
 #include "internal.h"
-
-/* The oldest libgcrypt we run on.  1.12.0 has the final ML-KEM; but before
-   1.12.3 a public key with an awkward Ed25519 point made gcry_pk_verify
-   abort the process ("mulm_25519: different sizes"), which a peer can
-   send, and before 1.12.4 ECDH did not check its peer's point.  Both
-   are fatal for a network daemon, and an application cannot catch an
-   abort.  */
-#define GF_MIN_GCRYPT "1.12.4"
 
 void
 gf_wipe (void *secret, size_t len)
@@ -61,39 +51,20 @@ gf_ct_equal (const void *a, const void *b, size_t n)
 }
 
 int
-gfi_crypto_ready (void)
-{
-  if (!gcry_control (GCRYCTL_INITIALIZATION_FINISHED_P))
-    return GF_ERR_NOT_STARTED;
-  /* The version is checked here too: an application that initialized
-     libgcrypt itself need not have asked for a new enough one, and an
-     older one aborts the process on a peer's Ed25519 point, which is not
-     something a caller can catch.  */
-  return gcry_check_version (GF_MIN_GCRYPT) ? GF_OK : GF_ERR_CRYPTO;
-}
-
-int
 gf_crypto_start (enum gf_crypto_profile profile)
 {
   if (profile != GF_CRYPTO_DEFAULT)
     return GF_ERR_INVAL;
   gfi_i18n_init ();
-  if (!gcry_check_version (GF_MIN_GCRYPT))
-    return GF_ERR_CRYPTO;
-  if (!gcry_control (GCRYCTL_INITIALIZATION_FINISHED_P))
-    gcry_control (GCRYCTL_INITIALIZATION_FINISHED, 0);
-  return GF_OK;
+  return gfb_start ();
 }
 
 int
 gf_random (void *buf, size_t len)
 {
-  int r = gfi_crypto_ready ();
+  int r = gfb_ready ();
 
-  if (r != GF_OK)
-    return r;
-  gcry_randomize (buf, len, GCRY_STRONG_RANDOM);
-  return GF_OK;
+  return r == GF_OK ? gfb_random (buf, len) : r;
 }
 
 /* ------------------------------------------------------------------ */
@@ -112,23 +83,11 @@ gf_hash_size (enum gf_hash alg)
     }
 }
 
-static int
-hash_algo (enum gf_hash alg)
-{
-  switch (alg)
-    {
-    case GF_HASH_SHA256: return GCRY_MD_SHA256;
-    case GF_HASH_SHA384: return GCRY_MD_SHA384;
-    case GF_HASH_SHA512: return GCRY_MD_SHA512;
-    default:             return 0;
-    }
-}
-
 int
 gf_hash_compute (enum gf_hash alg, const void *data, size_t len,
                  uint8_t *out, size_t outlen)
 {
-  int r = gfi_crypto_ready ();
+  int r = gfb_ready ();
 
   if (r != GF_OK)
     return r;
@@ -136,22 +95,22 @@ gf_hash_compute (enum gf_hash alg, const void *data, size_t len,
     return GF_ERR_UNSUPPORTED;
   if (outlen != gf_hash_size (alg) || (data == NULL && len > 0))
     return GF_ERR_INVAL;
-  gcry_md_hash_buffer (hash_algo (alg), out, data, len);
-  return GF_OK;
+  return gfb_hash (alg, data, len, out);
 }
 
 struct gf_hash_ctx
 {
-  gcry_md_hd_t md;
+  gfb_md *md;
   enum gf_hash alg;
-  int final;
+  int final;			/* digest holds the result.  */
+  uint8_t digest[64];
 };
 
 int
 gf_hash_new (gf_hash_ctx **out, enum gf_hash alg)
 {
   gf_hash_ctx *h;
-  int r = gfi_crypto_ready ();
+  int r = gfb_ready ();
 
   if (r != GF_OK)
     return r;
@@ -162,11 +121,11 @@ gf_hash_new (gf_hash_ctx **out, enum gf_hash alg)
   h = calloc (1, sizeof *h);
   if (h == NULL)
     return GF_ERR_NOMEM;
-  /* The hashed data includes the shared secret.  */
-  if (gcry_md_open (&h->md, hash_algo (alg), GCRY_MD_FLAG_SECURE))
+  r = gfb_md_new (&h->md, alg);
+  if (r != GF_OK)
     {
       free (h);
-      return GF_ERR_CRYPTO;
+      return r;
     }
   h->alg = alg;
   *out = h;
@@ -178,7 +137,8 @@ gf_hash_free (gf_hash_ctx *h)
 {
   if (h == NULL)
     return;
-  gcry_md_close (h->md);
+  gfb_md_free (h->md);
+  gf_wipe (h->digest, sizeof h->digest);
   free (h);
 }
 
@@ -190,7 +150,7 @@ gf_hash_update (gf_hash_ctx *h, const void *data, size_t len)
   if (h->final)
     return GF_ERR_STATE;
   if (len > 0)
-    gcry_md_write (h->md, data, len);
+    gfb_md_write (h->md, data, len);
   return GF_OK;
 }
 
@@ -254,9 +214,12 @@ gf_hash_final (gf_hash_ctx *h, uint8_t *out, size_t outlen)
     return GF_ERR_INVAL;
   if (!h->final)
     {
-      gcry_md_final (h->md);
+      int r = gfb_md_final (h->md, h->alg, h->digest);
+
+      if (r != GF_OK)
+        return r;
       h->final = 1;
     }
-  memcpy (out, gcry_md_read (h->md, hash_algo (h->alg)), outlen);
+  memcpy (out, h->digest, outlen);
   return GF_OK;
 }

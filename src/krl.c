@@ -23,8 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <gcrypt.h>
-
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/wire.h>
@@ -712,15 +710,21 @@ blob_revoked (const gf_krl *k, const uint8_t *b, size_t n, int *err)
 {
   uint8_t h1[20], h2[32];
 
-  int r = gfi_crypto_ready ();
+  int r = gfb_ready ();
 
   if (r != GF_OK)
     {
       *err = r;
       return 0;
     }
-  gcry_md_hash_buffer (GCRY_MD_SHA1, h1, b, n);
-  gcry_md_hash_buffer (GCRY_MD_SHA256, h2, b, n);
+  r = gfb_sha1 (b, n, h1);
+  if (r == GF_OK)
+    r = gfb_hash (GF_HASH_SHA256, b, n, h2);
+  if (r != GF_OK)
+    {
+      *err = r;
+      return 0;
+    }
   return set_has (&k->sha1, h1, sizeof h1) || set_has (&k->sha256, h2, sizeof h2)
     || set_has (&k->keys, b, n);
 }

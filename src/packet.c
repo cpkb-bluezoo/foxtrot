@@ -22,8 +22,6 @@
 
 #include <string.h>
 
-#include <gcrypt.h>
-
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/packet.h>
@@ -185,21 +183,12 @@ chacha_nonce (uint8_t nonce[8], uint32_t seq)
 }
 
 static int
-chacha_open (gcry_cipher_hd_t *h, const uint8_t *key, uint32_t seq)
+chacha_open (gfb_chacha **h, const uint8_t *key, uint32_t seq)
 {
   uint8_t nonce[8];
 
-  if (gcry_cipher_open (h, GCRY_CIPHER_CHACHA20, GCRY_CIPHER_MODE_STREAM,
-                        GCRY_CIPHER_SECURE))
-    return GF_ERR_CRYPTO;
   chacha_nonce (nonce, seq);
-  if (gcry_cipher_setkey (*h, key, CHACHA_KEY_LEN)
-      || gcry_cipher_setiv (*h, nonce, sizeof nonce))
-    {
-      gcry_cipher_close (*h);
-      return GF_ERR_CRYPTO;
-    }
-  return GF_OK;
+  return gfb_chacha_new (h, key, nonce);
 }
 
 /* Encrypt or decrypt the four length bytes (a stream cipher does both).  */
@@ -207,20 +196,19 @@ static int
 chacha_length (const struct gf_pkt_dir *d, const uint8_t in[4],
                uint8_t out[4])
 {
-  gcry_cipher_hd_t h;
+  gfb_chacha *h;
   int r = chacha_open (&h, d->key + CHACHA_KEY_LEN, d->seq);
 
   if (r != GF_OK)
     return r;
-  if (gcry_cipher_encrypt (h, out, 4, in, 4))
-    r = GF_ERR_CRYPTO;
-  gcry_cipher_close (h);
+  r = gfb_chacha_xor (h, out, in, 4);
+  gfb_chacha_free (h);
   return r;
 }
 
 /* Start the main cipher: consume block zero for the Poly1305 key.  */
 static int
-chacha_main (const struct gf_pkt_dir *d, gcry_cipher_hd_t *h,
+chacha_main (const struct gf_pkt_dir *d, gfb_chacha **h,
              uint8_t polykey[POLY_KEY_LEN])
 {
   static const uint8_t zeros[64];
@@ -229,32 +217,15 @@ chacha_main (const struct gf_pkt_dir *d, gcry_cipher_hd_t *h,
 
   if (r != GF_OK)
     return r;
-  if (gcry_cipher_encrypt (*h, block, sizeof block, zeros, sizeof zeros))
+  r = gfb_chacha_xor (*h, block, zeros, sizeof block);
+  if (r != GF_OK)
     {
-      gcry_cipher_close (*h);
-      return GF_ERR_CRYPTO;
+      gfb_chacha_free (*h);
+      return r;
     }
   memcpy (polykey, block, POLY_KEY_LEN);
   gf_wipe (block, sizeof block);
   return GF_OK;
-}
-
-static int
-poly_tag (const uint8_t polykey[POLY_KEY_LEN], const uint8_t *data,
-          size_t len, uint8_t tag[GF_TAG_LEN])
-{
-  gcry_mac_hd_t m;
-  size_t n = GF_TAG_LEN;
-  int r = GF_ERR_CRYPTO;
-
-  if (gcry_mac_open (&m, GCRY_MAC_POLY1305, GCRY_MAC_FLAG_SECURE, NULL))
-    return GF_ERR_CRYPTO;
-  if (gcry_mac_setkey (m, polykey, POLY_KEY_LEN) == 0
-      && gcry_mac_write (m, data, len) == 0
-      && gcry_mac_read (m, tag, &n) == 0 && n == GF_TAG_LEN)
-    r = GF_OK;
-  gcry_mac_close (m);
-  return r;
 }
 
 /* PKT holds the length field and, after it, the plaintext of the rest
@@ -262,21 +233,20 @@ poly_tag (const uint8_t polykey[POLY_KEY_LEN], const uint8_t *data,
 static int
 chacha_seal (const struct gf_pkt_dir *d, uint8_t *pkt, size_t len)
 {
-  gcry_cipher_hd_t h;
+  gfb_chacha *h;
   uint8_t polykey[POLY_KEY_LEN], lenbuf[4];
   int r = chacha_main (d, &h, polykey);
 
   if (r != GF_OK)
     return r;
-  if (gcry_cipher_encrypt (h, pkt + 4, len, NULL, 0))
-    r = GF_ERR_CRYPTO;
-  gcry_cipher_close (h);
+  r = gfb_chacha_xor (h, pkt + 4, pkt + 4, len);
+  gfb_chacha_free (h);
   if (r == GF_OK)
     r = chacha_length (d, pkt, lenbuf);
   if (r == GF_OK)
     {
       memcpy (pkt, lenbuf, 4);
-      r = poly_tag (polykey, pkt, 4 + len, pkt + 4 + len);
+      r = gfb_poly1305 (polykey, pkt, 4 + len, pkt + 4 + len);
     }
   gf_wipe (polykey, sizeof polykey);
   return r;
@@ -287,19 +257,19 @@ chacha_seal (const struct gf_pkt_dir *d, uint8_t *pkt, size_t len)
 static int
 chacha_open_packet (const struct gf_pkt_dir *d, uint8_t *pkt, size_t len)
 {
-  gcry_cipher_hd_t h;
+  gfb_chacha *h;
   uint8_t polykey[POLY_KEY_LEN], tag[GF_TAG_LEN];
   int r = chacha_main (d, &h, polykey);
 
   if (r != GF_OK)
     return r;
-  r = poly_tag (polykey, pkt, 4 + len, tag);
+  r = gfb_poly1305 (polykey, pkt, 4 + len, tag);
   gf_wipe (polykey, sizeof polykey);
   if (r == GF_OK && !gf_ct_equal (tag, pkt + 4 + len, GF_TAG_LEN))
     r = GF_ERR_CRYPTO;
-  if (r == GF_OK && gcry_cipher_decrypt (h, pkt + 4, len, NULL, 0))
-    r = GF_ERR_CRYPTO;
-  gcry_cipher_close (h);
+  if (r == GF_OK)
+    r = gfb_chacha_xor (h, pkt + 4, pkt + 4, len);
+  gfb_chacha_free (h);
   return r;
 }
 
@@ -308,52 +278,20 @@ chacha_open_packet (const struct gf_pkt_dir *d, uint8_t *pkt, size_t len)
 /* ------------------------------------------------------------------ */
 
 static int
-gcm_open (const struct gf_pkt_dir *d, gcry_cipher_hd_t *h, const uint8_t *aad)
-{
-  if (gcry_cipher_open (h, d->cipher == GF_CIPHER_AES128_GCM
-                           ? GCRY_CIPHER_AES128 : GCRY_CIPHER_AES256,
-                        GCRY_CIPHER_MODE_GCM, GCRY_CIPHER_SECURE))
-    return GF_ERR_CRYPTO;
-  if (gcry_cipher_setkey (*h, d->key, d->keylen)
-      || gcry_cipher_setiv (*h, d->iv, 12)
-      || gcry_cipher_authenticate (*h, aad, 4))
-    {
-      gcry_cipher_close (*h);
-      return GF_ERR_CRYPTO;
-    }
-  return GF_OK;
-}
-
-static int
 gcm_seal (const struct gf_pkt_dir *d, uint8_t *pkt, size_t len)
 {
-  gcry_cipher_hd_t h;
-  int r = gcm_open (d, &h, pkt);
-
-  if (r != GF_OK)
-    return r;
-  if (gcry_cipher_encrypt (h, pkt + 4, len, NULL, 0)
-      || gcry_cipher_gettag (h, pkt + 4 + len, GF_TAG_LEN))
-    r = GF_ERR_CRYPTO;
-  gcry_cipher_close (h);
-  return r;
+  return gfb_gcm_seal (d->key, d->keylen, d->iv, pkt, 4, pkt + 4, len,
+                       pkt + 4 + len);
 }
 
 static int
 gcm_open_packet (const struct gf_pkt_dir *d, uint8_t *pkt, size_t len)
 {
-  gcry_cipher_hd_t h;
-  int r = gcm_open (d, &h, pkt);
+  int r = gfb_gcm_open (d->key, d->keylen, d->iv, pkt, 4, pkt + 4, len,
+                        pkt + 4 + len);
 
   if (r != GF_OK)
-    return r;
-  if (gcry_cipher_decrypt (h, pkt + 4, len, NULL, 0)
-      || gcry_cipher_checktag (h, pkt + 4 + len, GF_TAG_LEN))
-    {
-      r = GF_ERR_CRYPTO;
-      gf_wipe (pkt + 4, len);	/* Never leave unauthenticated plaintext.  */
-    }
-  gcry_cipher_close (h);
+    gf_wipe (pkt + 4, len);	/* Never leave unauthenticated plaintext.  */
   return r;
 }
 

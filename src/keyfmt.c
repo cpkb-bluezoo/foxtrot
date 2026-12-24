@@ -742,7 +742,7 @@ pbes2_decrypt (struct der body, const char *pass, uint8_t **plain,
     return GF_ERR_ENCODING;
   if (pass == NULL)
     return GF_ERR_PASSPHRASE;
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
   if (gcry_kdf_derive (pass, strlen (pass), GCRY_KDF_PBKDF2, hash, salt.p,
@@ -1299,6 +1299,7 @@ gf_key_randomart (const gf_key *key, char *out, size_t cap, size_t *len)
   const char *tn;
   char title[48], base[24];
   unsigned bits;
+  int r;
 
   /* Two borders and FLD_Y rows, each FLD_X characters between two bars
      and a newline, and the NUL.  */
@@ -1316,7 +1317,9 @@ gf_key_randomart (const gf_key *key, char *out, size_t cap, size_t *len)
   bits = gf_key_bits (key);
   GFI_NEED_CRYPTO ();
   pb = gf_key_plain_blob (key, &pl);
-  gcry_md_hash_buffer (GCRY_MD_SHA256, digest, pb, pl);
+  r = gfb_hash (GF_HASH_SHA256, pb, pl, digest);
+  if (r != GF_OK)
+    return r;
   memset (field, 0, sizeof field);
   for (i = 0; i < sizeof digest; i++)
     {
@@ -1663,7 +1666,7 @@ gf_key_from_ppk (gf_key **out, const char *text, size_t len,
       return rc;
     }
   enc = k.encn == 10;
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     {
       ppk_free (&k);

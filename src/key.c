@@ -458,37 +458,6 @@ rsa_acceptable (gcry_mpi_t n, gcry_mpi_t e)
   return ok;
 }
 
-int
-gfi_ec_point_ok (const char *curve, const uint8_t *q, size_t qlen)
-{
-  gcry_ctx_t ctx = NULL;
-  gcry_mpi_t x = NULL, y = NULL, p = NULL;
-  gcry_mpi_point_t pt = NULL;
-  size_t c = (qlen - 1) / 2;
-  int ok = 0;
-
-  if (qlen < 3 || q[0] != 0x04 || (qlen - 1) % 2)
-    return 0;
-  if (gcry_mpi_ec_new (&ctx, NULL, curve))
-    return 0;
-  x = mpi_from (q + 1, c);
-  y = mpi_from (q + 1 + c, c);
-  p = gcry_mpi_ec_get_mpi ("p", ctx, 1);
-  pt = gcry_mpi_point_new (0);
-  if (x != NULL && y != NULL && p != NULL && pt != NULL
-      && gcry_mpi_cmp (x, p) < 0 && gcry_mpi_cmp (y, p) < 0)
-    {
-      gcry_mpi_point_set (pt, x, y, GCRYMPI_CONST_ONE);
-      ok = gcry_mpi_ec_curve_point (pt, ctx);
-    }
-  gcry_mpi_point_release (pt);
-  gcry_mpi_release (x);
-  gcry_mpi_release (y);
-  gcry_mpi_release (p);
-  gcry_ctx_release (ctx);
-  return ok;
-}
-
 /* The application of a security key, the last field of its blob: it names
    the relying party the token signs for, and OpenSSH's own keys have
    "ssh:" at the front of it.  A key whose application is a web site's is a
@@ -522,7 +491,7 @@ gf_key_from_blob (gf_key **out, const uint8_t *blob, size_t len)
 
   if (out == NULL || blob == NULL)
     return GF_ERR_INVAL;
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
   gf_reader_init (&r, blob, len);
@@ -596,7 +565,9 @@ gf_key_from_blob (gf_key **out, const uint8_t *blob, size_t len)
       if (gf_rd_finish (&r) != GF_OK)
         goto fail;
       if (!gf_slice_equals (a, types[ti].curve_id) || b.len != types[ti].point_len
-          || !gfi_ec_point_ok (types[ti].curve, b.data, b.len))
+          || !gfb_ec_point_ok (types[ti].point_len == 65 ? GFB_CURVE_P256
+                                                            : GFB_CURVE_P384,
+                               b.data))
         goto fail;
       rc = finish_public (k, b.data, b.len, NULL, NULL);
     }
@@ -625,7 +596,7 @@ gf_key_generate (gf_key **out, enum gf_keytype type, unsigned bits)
 
   if (out == NULL || type_name (type) == NULL)
     return GF_ERR_INVAL;
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
   if (type == GF_KEY_RSA)
@@ -745,7 +716,7 @@ gf_key_sign (const gf_key *k, enum gf_sigalg alg, const uint8_t *data,
   signame = gf_sigalg_signature_name (alg);
   alg = gf_sigalg_base (alg);	/* A certificate signs as its key does.  */
   alg = crypto_alg (alg);
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
 
@@ -910,7 +881,7 @@ verify_impl (const gf_key *k, enum gf_sigalg alg, const uint8_t *data,
   signame = gf_sigalg_signature_name (alg);
   alg = gf_sigalg_base (alg);
   sk = alg == GF_SIG_SK_ED25519 || alg == GF_SIG_SK_ECDSA_NISTP256;
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
 
@@ -1535,7 +1506,7 @@ private_read (gf_key **out, const char *text, size_t len, const char *pass,
 
   if (out == NULL || text == NULL)
     return GF_ERR_INVAL;
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
   rc = GF_ERR_ENCODING;

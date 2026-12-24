@@ -23,8 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <gcrypt.h>
-
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/kex.h>
@@ -39,41 +37,28 @@ struct method
 {
   enum gf_kex kex;
   enum gf_hash hash;
-  int ec_algo;			/* gcry_kem algo of the classical half.  */
-  const char *curve;		/* NIST curve name, NULL for X25519.  */
-  size_t ec_pub, ec_sec;	/* Public value and secret sizes.  */
-  size_t ec_raw, ec_out;	/* Raw KEM shared size, and bytes we keep.  */
-  int is_x25519;
-  int pq_algo;
-  size_t pq_pub, pq_sec, pq_ct;
+  enum gfb_curve curve;		/* The classical half.  */
+  size_t ec_pub, ec_out;	/* Its public value and shared secret.  */
+  enum gfb_kem pq_algo;
+  size_t pq_pub, pq_ct;
 };
+
+#define X25519 GFB_CURVE_X25519, 32, 32
+#define NISTP256 GFB_CURVE_P256, 65, 32
+#define NISTP384 GFB_CURVE_P384, 97, 48
+#define MLKEM768 GFB_MLKEM768, GFB_MLKEM768_EK, GFB_MLKEM768_CT
+#define MLKEM1024 GFB_MLKEM1024, GFB_MLKEM1024_EK, GFB_MLKEM1024_CT
+#define SNTRUP761 GFB_SNTRUP761, GFB_SNTRUP761_EK, GFB_SNTRUP761_CT
 
 static const struct method methods[] = {
-  { GF_KEX_CURVE25519_SHA256, GF_HASH_SHA256,
-    GCRY_KEM_RAW_X25519, NULL, 32, 32, 32, 32, 1, 0, 0, 0, 0 },
-  { GF_KEX_ECDH_NISTP256_SHA256, GF_HASH_SHA256,
-    GCRY_KEM_RAW_P256R1, "NIST P-256", 65, 32, 65, 32, 0, 0, 0, 0, 0 },
-  { GF_KEX_ECDH_NISTP384_SHA384, GF_HASH_SHA384,
-    GCRY_KEM_RAW_P384R1, "NIST P-384", 97, 48, 97, 48, 0, 0, 0, 0, 0 },
-  { GF_KEX_MLKEM768X25519_SHA256, GF_HASH_SHA256,
-    GCRY_KEM_RAW_X25519, NULL, 32, 32, 32, 32, 1,
-    GCRY_KEM_MLKEM768, GCRY_KEM_MLKEM768_PUBKEY_LEN,
-    GCRY_KEM_MLKEM768_SECKEY_LEN, GCRY_KEM_MLKEM768_CIPHER_LEN },
-  { GF_KEX_MLKEM768NISTP256_SHA256, GF_HASH_SHA256,
-    GCRY_KEM_RAW_P256R1, "NIST P-256", 65, 32, 65, 32, 0,
-    GCRY_KEM_MLKEM768, GCRY_KEM_MLKEM768_PUBKEY_LEN,
-    GCRY_KEM_MLKEM768_SECKEY_LEN, GCRY_KEM_MLKEM768_CIPHER_LEN },
-  { GF_KEX_MLKEM1024NISTP384_SHA384, GF_HASH_SHA384,
-    GCRY_KEM_RAW_P384R1, "NIST P-384", 97, 48, 97, 48, 0,
-    GCRY_KEM_MLKEM1024, GCRY_KEM_MLKEM1024_PUBKEY_LEN,
-    GCRY_KEM_MLKEM1024_SECKEY_LEN, GCRY_KEM_MLKEM1024_CIPHER_LEN },
-  { GF_KEX_SNTRUP761X25519_SHA512, GF_HASH_SHA512,
-    GCRY_KEM_RAW_X25519, NULL, 32, 32, 32, 32, 1,
-    GCRY_KEM_SNTRUP761, GCRY_KEM_SNTRUP761_PUBKEY_LEN,
-    GCRY_KEM_SNTRUP761_SECKEY_LEN, GCRY_KEM_SNTRUP761_CIPHER_LEN }
+  { GF_KEX_CURVE25519_SHA256, GF_HASH_SHA256, X25519, 0, 0, 0 },
+  { GF_KEX_ECDH_NISTP256_SHA256, GF_HASH_SHA256, NISTP256, 0, 0, 0 },
+  { GF_KEX_ECDH_NISTP384_SHA384, GF_HASH_SHA384, NISTP384, 0, 0, 0 },
+  { GF_KEX_MLKEM768X25519_SHA256, GF_HASH_SHA256, X25519, MLKEM768 },
+  { GF_KEX_MLKEM768NISTP256_SHA256, GF_HASH_SHA256, NISTP256, MLKEM768 },
+  { GF_KEX_MLKEM1024NISTP384_SHA384, GF_HASH_SHA384, NISTP384, MLKEM1024 },
+  { GF_KEX_SNTRUP761X25519_SHA512, GF_HASH_SHA512, X25519, SNTRUP761 }
 };
-
-#define PQ_SS 32
 
 static const struct method *
 find_method (enum gf_kex kex)
@@ -121,34 +106,21 @@ all_zero (const uint8_t *p, size_t n)
 }
 
 /* The peer's classical public value must be a valid point (RFC 5656
-   section 4); libgcrypt's ECDH takes anything.  X25519 accepts every
-   32 bytes, and its low-order results are caught after the fact.  */
+   section 4).  X25519 accepts every 32 bytes, and its low-order results
+   are caught after the fact.  */
 static int
 ec_peer_ok (const struct method *m, const uint8_t *q)
 {
-  return m->curve == NULL || gfi_ec_point_ok (m->curve, q, m->ec_pub);
+  return m->curve == GFB_CURVE_X25519 || gfb_ec_point_ok (m->curve, q);
 }
 
-/* The classical shared secret from the KEM's raw output.  For the NIST
-   curves libgcrypt returns the whole point (0x04 x y) and ECDH uses x
-   alone (RFC 5656 section 4).  X25519 outputs are checked for the
-   all-zero result a low-order point produces (RFC 7748 section 6.1).  */
+/* X25519 outputs are checked for the all-zero result a low-order point
+   produces (RFC 7748 section 6.1).  */
 static int
-ec_extract (const struct method *m, const uint8_t *raw, uint8_t *out)
+ec_secret_ok (const struct method *m, const uint8_t *ss)
 {
-  if (m->is_x25519)
-    {
-      if (all_zero (raw, 32))
-        return GF_ERR_CRYPTO;
-      memcpy (out, raw, 32);
-    }
-  else
-    {
-      if (raw[0] != 0x04)
-        return GF_ERR_CRYPTO;
-      memcpy (out, raw + 1, m->ec_out);
-    }
-  return GF_OK;
+  return m->curve == GFB_CURVE_X25519 && all_zero (ss, 32)
+    ? GF_ERR_CRYPTO : GF_OK;
 }
 
 /* K from the halves: the classical secret as an mpint for a plain
@@ -172,7 +144,7 @@ combine (const struct method *m, const uint8_t *ec_ss, const uint8_t *pq_ss,
 
     if (r != GF_OK)
       return r;
-    r = gf_hash_update (h, pq_ss, PQ_SS);
+    r = gf_hash_update (h, pq_ss, GFB_KEM_SS);
     if (r == GF_OK)
       r = gf_hash_update (h, ec_ss, m->ec_out);
     if (r == GF_OK)
@@ -192,7 +164,7 @@ struct gf_kex_client
 {
   const struct method *m;
   uint8_t ec_secret[48];
-  uint8_t pq_secret[GCRY_KEM_MLKEM1024_SECKEY_LEN];
+  uint8_t pq_secret[GFB_MLKEM1024_DK];
 };
 
 void
@@ -211,8 +183,8 @@ gf_kex_client_start (gf_kex_client **out, enum gf_kex kex, uint8_t *init,
   const struct method *m = find_method (kex);
   gf_kex_client *c;
   uint8_t ec_pub[97];
-  uint8_t pq_pub[GCRY_KEM_MLKEM1024_PUBKEY_LEN];
-  int r = GF_OK;
+  uint8_t pq_pub[GFB_MLKEM1024_EK];
+  int r;
 
   if (out == NULL || init == NULL || initlen == NULL)
     return GF_ERR_INVAL;
@@ -220,19 +192,15 @@ gf_kex_client_start (gf_kex_client **out, enum gf_kex kex, uint8_t *init,
     return GF_ERR_UNSUPPORTED;
   if (cap < m->pq_pub + m->ec_pub)
     return GF_ERR_BUFSIZE;
-  TRY (gfi_crypto_ready ());
+  TRY (gfb_ready ());
   c = calloc (1, sizeof *c);
   if (c == NULL)
     return GF_ERR_NOMEM;
   c->m = m;
 
-  if (gcry_kem_keypair (m->ec_algo, ec_pub, m->ec_pub, c->ec_secret,
-                        m->ec_sec))
-    r = GF_ERR_CRYPTO;
-  else if (m->pq_algo
-           && gcry_kem_keypair (m->pq_algo, pq_pub, m->pq_pub, c->pq_secret,
-                                m->pq_sec))
-    r = GF_ERR_CRYPTO;
+  r = gfb_ec_keypair (m->curve, ec_pub, c->ec_secret);
+  if (r == GF_OK && m->pq_algo)
+    r = gfb_kem_keypair (m->pq_algo, pq_pub, c->pq_secret);
   if (r != GF_OK)
     {
       gf_kex_client_free (c);
@@ -252,7 +220,7 @@ gf_kex_client_finish (gf_kex_client *c, const uint8_t *reply, size_t len,
                       gf_kex_secret *k)
 {
   const struct method *m;
-  uint8_t ec_raw[97], ec_ss[48], pq_ss[PQ_SS];
+  uint8_t ec_ss[48], pq_ss[GFB_KEM_SS];
   int r;
 
   if (c == NULL || reply == NULL || k == NULL)
@@ -260,22 +228,17 @@ gf_kex_client_finish (gf_kex_client *c, const uint8_t *reply, size_t len,
   m = c->m;
   if (len != m->pq_ct + m->ec_pub)
     return GF_ERR_ENCODING;
-  TRY (gfi_crypto_ready ());
+  TRY (gfb_ready ());
 
   if (!ec_peer_ok (m, reply + m->pq_ct))
     return GF_ERR_CRYPTO;
-  if (gcry_kem_decap (m->ec_algo, c->ec_secret, m->ec_sec,
-                      reply + m->pq_ct, m->ec_pub, ec_raw, m->ec_raw,
-                      NULL, 0))
-    return GF_ERR_CRYPTO;
-  r = ec_extract (m, ec_raw, ec_ss);
-  if (r == GF_OK && m->pq_algo
-      && gcry_kem_decap (m->pq_algo, c->pq_secret, m->pq_sec, reply,
-                         m->pq_ct, pq_ss, PQ_SS, NULL, 0))
-    r = GF_ERR_CRYPTO;
+  r = gfb_ec_decap (m->curve, c->ec_secret, reply + m->pq_ct, ec_ss);
+  if (r == GF_OK)
+    r = ec_secret_ok (m, ec_ss);
+  if (r == GF_OK && m->pq_algo)
+    r = gfb_kem_decap (m->pq_algo, c->pq_secret, reply, pq_ss);
   if (r == GF_OK)
     r = combine (m, ec_ss, pq_ss, k);
-  gf_wipe (ec_raw, sizeof ec_raw);
   gf_wipe (ec_ss, sizeof ec_ss);
   gf_wipe (pq_ss, sizeof pq_ss);
   return r;
@@ -291,8 +254,8 @@ gf_kex_server_respond (enum gf_kex kex, const uint8_t *init, size_t len,
                        gf_kex_secret *k)
 {
   const struct method *m = find_method (kex);
-  uint8_t ec_ct[97], ec_raw[97], ec_ss[48];
-  uint8_t pq_ct[GCRY_KEM_MLKEM1024_CIPHER_LEN], pq_ss[PQ_SS];
+  uint8_t ec_ct[97], ec_ss[48];
+  uint8_t pq_ct[GFB_MLKEM1024_CT], pq_ss[GFB_KEM_SS];
   int r;
 
   if (init == NULL || reply == NULL || replylen == NULL || k == NULL)
@@ -303,18 +266,15 @@ gf_kex_server_respond (enum gf_kex kex, const uint8_t *init, size_t len,
     return GF_ERR_ENCODING;
   if (cap < m->pq_ct + m->ec_pub)
     return GF_ERR_BUFSIZE;
-  TRY (gfi_crypto_ready ());
+  TRY (gfb_ready ());
 
   if (!ec_peer_ok (m, init + m->pq_pub))
     return GF_ERR_CRYPTO;
-  if (gcry_kem_encap (m->ec_algo, init + m->pq_pub, m->ec_pub, ec_ct,
-                      m->ec_pub, ec_raw, m->ec_raw, NULL, 0))
-    return GF_ERR_CRYPTO;
-  r = ec_extract (m, ec_raw, ec_ss);
-  if (r == GF_OK && m->pq_algo
-      && gcry_kem_encap (m->pq_algo, init, m->pq_pub, pq_ct, m->pq_ct, pq_ss,
-                         PQ_SS, NULL, 0))
-    r = GF_ERR_CRYPTO;
+  r = gfb_ec_encap (m->curve, init + m->pq_pub, ec_ct, ec_ss);
+  if (r == GF_OK)
+    r = ec_secret_ok (m, ec_ss);
+  if (r == GF_OK && m->pq_algo)
+    r = gfb_kem_encap (m->pq_algo, init, pq_ct, pq_ss);
   if (r == GF_OK)
     r = combine (m, ec_ss, pq_ss, k);
   if (r == GF_OK)
@@ -324,7 +284,6 @@ gf_kex_server_respond (enum gf_kex kex, const uint8_t *init, size_t len,
       memcpy (reply + m->pq_ct, ec_ct, m->ec_pub);
       *replylen = m->pq_ct + m->ec_pub;
     }
-  gf_wipe (ec_raw, sizeof ec_raw);
   gf_wipe (ec_ss, sizeof ec_ss);
   gf_wipe (pq_ss, sizeof pq_ss);
   return r;

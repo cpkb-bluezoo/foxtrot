@@ -24,8 +24,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <gcrypt.h>
-
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/policy.h>
@@ -146,20 +144,9 @@ entry_push (gf_knownhosts *kh, struct entry *e)
 static int
 hmac_sha1 (const uint8_t *salt, const char *name, size_t n, uint8_t *out)
 {
-  gcry_mac_hd_t h;
-  size_t len = SALT_LEN;
-  int rc = GF_OK;
+  int rc = gfb_ready ();
 
-  rc = gfi_crypto_ready ();
-  if (rc != GF_OK)
-    return rc;
-  if (gcry_mac_open (&h, GCRY_MAC_HMAC_SHA1, 0, NULL))
-    return GF_ERR_CRYPTO;
-  if (gcry_mac_setkey (h, salt, SALT_LEN) || gcry_mac_write (h, name, n)
-      || gcry_mac_read (h, out, &len) || len != SALT_LEN)
-    rc = GF_ERR_CRYPTO;
-  gcry_mac_close (h);
-  return rc;
+  return rc == GF_OK ? gfb_hmac_sha1 (salt, SALT_LEN, name, n, out) : rc;
 }
 
 /* PATTERNS (a comma separated list, lower case) against the name: some

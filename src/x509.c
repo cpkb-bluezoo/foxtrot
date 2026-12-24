@@ -209,7 +209,7 @@ gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len, gf_slice name)
 
   if (out == NULL || !gf_sigalg_is_x509 (alg))
     return GF_ERR_UNSUPPORTED;
-  rc = gfi_crypto_ready ();
+  rc = gfb_ready ();
   if (rc != GF_OK)
     return rc;
   gf_reader_init (&r, blob, len);
@@ -677,8 +677,7 @@ key_hash (gnutls_x509_crt_t crt, unsigned char out[20])
   if (!der_header (p, n, pos, &tag, &hdr, &len) || tag != 0x03 || len < 2
       || p[pos + hdr] != 0)
     goto done;
-  gcry_md_hash_buffer (GCRY_MD_SHA1, out, p + pos + hdr + 1, len - 1);
-  ok = 1;
+  ok = gfb_sha1 (p + pos + hdr + 1, len - 1, out) == GF_OK;
 done:
   gnutls_free (spki.data);
   gnutls_pubkey_deinit (pk);

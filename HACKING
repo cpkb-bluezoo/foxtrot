@@ -69,10 +69,13 @@ see that something breaks.  tests/test-conn-attack.c has the pattern.
 Cryptography
 ------------
 
-Never implement a primitive.  Everything comes from libgcrypt through
-src/crypto.c, src/packet.c, src/kex.c and src/key.c.  libgcrypt's ECDH
-does not validate the peer's point: use gfi_ec_point_ok first.  Wipe key
-material with gf_wipe.  Compare secrets with gf_ct_equal.
+Never implement a primitive.  Hashes, random bytes, the packet ciphers
+and key exchange come through src/backend.h, which src/be_gcrypt.c
+implements with libgcrypt: nothing else that does those includes
+gcrypt.h.  src/key.c, src/keyfmt.c, src/cert.c and src/x509.c still call
+libgcrypt themselves, for keys.  libgcrypt's ECDH does not validate the
+peer's point: use gfb_ec_point_ok first.  Wipe key material with gf_wipe.
+Compare secrets with gf_ct_equal.
 
 Warnings
 --------

@@ -25,11 +25,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* 1 if Q (QLEN bytes) is an uncompressed point 0x04 x y on the NIST curve
-   CURVE (a libgcrypt curve name such as "NIST P-256") with both
-   coordinates reduced, else 0.  libgcrypt's ECDH does not check this
-   itself, and an unchecked peer value is an invalid-curve attack.  */
-int gfi_ec_point_ok (const char *curve, const uint8_t *q, size_t qlen);
+#include "backend.h"
 
 /* Match S (SN bytes) against the pattern PAT (PN bytes), in which '*' stands
    for any run of characters and '?' for any one.  Case sensitive.  */
@@ -67,15 +63,12 @@ gfi_deadline (uint64_t now, uint64_t after)
   return after > UINT64_MAX - now ? UINT64_MAX : now + after;
 }
 
-/* GF_OK if libgcrypt has been started, by gf_crypto_start or by the
-   application, and is new enough; else GF_ERR_NOT_STARTED or
-   GF_ERR_CRYPTO.  It starts nothing.  */
-int gfi_crypto_ready (void);
-/* Return that from a function that cannot go on without.  */
+/* Return gfb_ready () from a function that cannot go on without the
+   crypto library.  */
 #define GFI_NEED_CRYPTO() \
   do \
     { \
-      int gfi_ready_ = gfi_crypto_ready (); \
+      int gfi_ready_ = gfb_ready (); \
       if (gfi_ready_ != GF_OK) \
         return gfi_ready_; \
     } \

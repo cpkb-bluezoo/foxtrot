@@ -23,7 +23,9 @@ libfoxtrot_la_SOURCES = \
   agent.c \
   auth.c \
   authkeys.c \
+  backend.h \
   base64.c \
+  be_gcrypt.c \
   cert.c \
   chan.c \
   conn.c \
