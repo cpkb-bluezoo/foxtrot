@@ -28,11 +28,12 @@
 #include <foxtrot/ident.h>
 #include <foxtrot/kex.h>
 #include <foxtrot/conn.h>
+#include "internal.h"
 
 #define DEFAULT_REKEY_BYTES (UINT64_C (1) << 30)
 #define DEFAULT_REKEY_PACKETS (UINT64_C (1) << 28)
-#define DEFAULT_REKEY_INTERVAL_US (UINT64_C (3600) * 1000000)
-#define DEFAULT_KEX_TIMEOUT_US (UINT64_C (60) * 1000000)
+#define DEFAULT_REKEY_INTERVAL_NS (UINT64_C (3600) * 1000000000)
+#define DEFAULT_KEX_TIMEOUT_NS (UINT64_C (60) * 1000000000)
 
 /* Largest KEXINIT we accept from a peer, and most we hold back while a
    key exchange is under way.  */
@@ -305,8 +306,9 @@ begin_kex (gf_conn *c)
   c->first_kex = !c->established;
   c->sent_kexinit = c->got_kexinit = c->sent_newkeys = c->got_newkeys = 0;
   c->kex_done_msg = 0;
-  c->kex_deadline = c->now + (c->cfg.kex_timeout_us ? c->cfg.kex_timeout_us
-                              : DEFAULT_KEX_TIMEOUT_US);
+  c->kex_deadline = gfi_deadline (c->now, c->cfg.kex_timeout_ns
+                                  ? c->cfg.kex_timeout_ns
+                                  : DEFAULT_KEX_TIMEOUT_NS);
   if (c->server)
     {
       prefs.nsigalgs = server_sigalgs (c, sigs, 8);
@@ -500,9 +502,9 @@ check_complete (gf_conn *c)
   c->kex_done_msg = 0;
   discard_kex (c);
   c->established = 1;
-  c->rekey_due = c->now + (c->cfg.rekey_interval_us
-                           ? c->cfg.rekey_interval_us
-                           : DEFAULT_REKEY_INTERVAL_US);
+  c->rekey_due = gfi_deadline (c->now, c->cfg.rekey_interval_ns
+                               ? c->cfg.rekey_interval_ns
+                               : DEFAULT_REKEY_INTERVAL_NS);
   fill_info (c);
   c->in_event = 1;
   r = 0;
@@ -1193,7 +1195,7 @@ gf_conn_free (gf_conn *c)
 }
 
 int
-gf_conn_start (gf_conn *c, uint64_t now_us)
+gf_conn_start (gf_conn *c, uint64_t now_ns)
 {
   int r;
 
@@ -1201,7 +1203,7 @@ gf_conn_start (gf_conn *c, uint64_t now_us)
     return GF_ERR_INVAL;
   if (c->st != ST_NEW)
     return GF_ERR_STATE;
-  c->now = now_us;
+  c->now = now_ns;
   {
     uint8_t line[GF_IDENT_MAX + 2];
 
@@ -1226,7 +1228,7 @@ gf_conn_start (gf_conn *c, uint64_t now_us)
 }
 
 int
-gf_conn_receive (gf_conn *c, uint64_t now_us, const uint8_t *data, size_t len)
+gf_conn_receive (gf_conn *c, uint64_t now_ns, const uint8_t *data, size_t len)
 {
   int r;
 
@@ -1236,7 +1238,7 @@ gf_conn_receive (gf_conn *c, uint64_t now_us, const uint8_t *data, size_t len)
     return c->fatal ? c->fatal : GF_ERR_CLOSED;
   if (c->st == ST_NEW)
     return GF_ERR_STATE;
-  c->now = now_us;
+  c->now = now_ns;
 
   if (c->st == ST_IDENT)
     {
@@ -1316,7 +1318,7 @@ gf_conn_timeout (const gf_conn *c)
 }
 
 int
-gf_conn_on_timeout (gf_conn *c, uint64_t now_us)
+gf_conn_on_timeout (gf_conn *c, uint64_t now_ns)
 {
   int r;
 
@@ -1326,8 +1328,8 @@ gf_conn_on_timeout (gf_conn *c, uint64_t now_us)
     return GF_ERR_CLOSED;
   if (c->st == ST_NEW)
     return GF_ERR_STATE;
-  c->now = now_us;
-  if (c->kex_active && now_us >= c->kex_deadline)
+  c->now = now_ns;
+  if (c->kex_active && now_ns >= c->kex_deadline)
     return fail (c, GF_ERR_TIMEOUT);
   if (c->st == ST_PACKETS)
     {
@@ -1339,7 +1341,7 @@ gf_conn_on_timeout (gf_conn *c, uint64_t now_us)
 }
 
 static int
-ready_to_send (gf_conn *c, uint64_t now_us)
+ready_to_send (gf_conn *c, uint64_t now_ns)
 {
   if (c == NULL)
     return GF_ERR_INVAL;
@@ -1347,14 +1349,14 @@ ready_to_send (gf_conn *c, uint64_t now_us)
     return GF_ERR_CLOSED;
   if (c->st != ST_PACKETS || !c->established)
     return GF_ERR_STATE;
-  c->now = now_us;
+  c->now = now_ns;
   return GF_OK;
 }
 
 int
-gf_conn_send (gf_conn *c, uint64_t now_us, const uint8_t *payload, size_t len)
+gf_conn_send (gf_conn *c, uint64_t now_ns, const uint8_t *payload, size_t len)
 {
-  int r = ready_to_send (c, now_us);
+  int r = ready_to_send (c, now_ns);
 
   if (r != GF_OK)
     return r;
@@ -1395,12 +1397,12 @@ gf_conn_reject_message (gf_conn *c)
 }
 
 int
-gf_conn_send_ignore (gf_conn *c, uint64_t now_us, const uint8_t *data,
+gf_conn_send_ignore (gf_conn *c, uint64_t now_ns, const uint8_t *data,
                      size_t len)
 {
   uint8_t *buf;
   gf_writer w;
-  int r = ready_to_send (c, now_us);
+  int r = ready_to_send (c, now_ns);
 
   if (r != GF_OK)
     return r;
@@ -1418,13 +1420,13 @@ gf_conn_send_ignore (gf_conn *c, uint64_t now_us, const uint8_t *data,
 }
 
 int
-gf_conn_send_debug (gf_conn *c, uint64_t now_us, int always_display,
+gf_conn_send_debug (gf_conn *c, uint64_t now_ns, int always_display,
                     const char *text)
 {
   uint8_t *buf;
   size_t n;
   gf_writer w;
-  int r = ready_to_send (c, now_us);
+  int r = ready_to_send (c, now_ns);
 
   if (r != GF_OK)
     return r;
@@ -1447,11 +1449,11 @@ gf_conn_send_debug (gf_conn *c, uint64_t now_us, int always_display,
 }
 
 int
-gf_conn_request_service (gf_conn *c, uint64_t now_us, const char *name)
+gf_conn_request_service (gf_conn *c, uint64_t now_ns, const char *name)
 {
   uint8_t buf[64];
   gf_writer w;
-  int r = ready_to_send (c, now_us);
+  int r = ready_to_send (c, now_ns);
 
   if (r != GF_OK)
     return r;
@@ -1467,9 +1469,9 @@ gf_conn_request_service (gf_conn *c, uint64_t now_us, const char *name)
 }
 
 int
-gf_conn_rekey (gf_conn *c, uint64_t now_us)
+gf_conn_rekey (gf_conn *c, uint64_t now_ns)
 {
-  int r = ready_to_send (c, now_us);
+  int r = ready_to_send (c, now_ns);
 
   if (r != GF_OK)
     return r;
@@ -1495,14 +1497,14 @@ gf_conn_set_authenticated (gf_conn *c)
 }
 
 int
-gf_conn_disconnect (gf_conn *c, uint64_t now_us, uint32_t reason,
+gf_conn_disconnect (gf_conn *c, uint64_t now_ns, uint32_t reason,
                     const char *description)
 {
   if (c == NULL)
     return GF_ERR_INVAL;
   if (c->st == ST_CLOSED)
     return GF_ERR_CLOSED;
-  c->now = now_us;
+  c->now = now_ns;
   c->reason = reason;
   if (c->st == ST_PACKETS)
     send_disconnect (c, reason, description);

@@ -314,20 +314,20 @@ test_automatic_rekey (void)
   memset (&sc, 0, sizeof sc);
   sc.host_keys = keys;
   sc.nhost_keys = 1;
-  cc.rekey_interval_us = sc.rekey_interval_us = 5000000;
-  tst_now = 1000000;
+  cc.rekey_interval_ns = sc.rekey_interval_ns = 5 * TST_SECOND;
+  tst_now = TST_EPOCH;
   CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
   pair_start (&p);
   pump (&p, 0);
   expect_established (&p);
   pair_authenticate (&p);
   CHECK (gf_conn_timeout (p.cl.c) > tst_now);
-  CHECK (gf_conn_timeout (p.cl.c) < tst_now + 6000000);
-  tst_now += 4000000;
+  CHECK (gf_conn_timeout (p.cl.c) < tst_now + 6 * TST_SECOND);
+  tst_now += 4 * TST_SECOND;
   CHECK_EQ (gf_conn_on_timeout (p.cl.c, tst_now), GF_OK);
   pump (&p, 0);
   CHECK_EQ (p.cl.rekeyed, 0);
-  tst_now += 2000000;
+  tst_now += 2 * TST_SECOND;
   CHECK_EQ (gf_conn_on_timeout (p.cl.c, tst_now), GF_OK);
   pump (&p, 0);
   CHECK_EQ (p.cl.rekeyed, 1);
@@ -349,13 +349,13 @@ test_no_rekey_before_authentication (void)
   memset (&sc, 0, sizeof sc);
   sc.host_keys = keys;
   sc.nhost_keys = 1;
-  cc.rekey_interval_us = sc.rekey_interval_us = 1000000;
-  tst_now = 1000000;
+  cc.rekey_interval_ns = sc.rekey_interval_ns = 1 * TST_SECOND;
+  tst_now = TST_EPOCH;
   CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
   pair_start (&p);
   pump (&p, 0);
   expect_established (&p);
-  tst_now += 5000000;
+  tst_now += 5 * TST_SECOND;
   /* Due, but not to be started, and not to be waited for in a loop.  */
   CHECK_EQ (gf_conn_timeout (p.cl.c), UINT64_MAX);
   CHECK_EQ (gf_conn_timeout (p.sv.c), UINT64_MAX);
@@ -620,14 +620,14 @@ test_timeouts (void)
   struct pair p;
   gf_conn_config cc = config (0, 0), sc = config (1, 1);
 
-  tst_now = 1000000;
+  tst_now = TST_EPOCH;
   CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
   CHECK_EQ (gf_conn_timeout (p.cl.c), UINT64_MAX);
   pair_start (&p);
   /* The server never hears from the client.  */
-  CHECK_EQ (gf_conn_timeout (p.sv.c), tst_now + 60000000);
-  CHECK_EQ (gf_conn_on_timeout (p.sv.c, tst_now + 59000000), GF_OK);
-  CHECK_EQ (gf_conn_on_timeout (p.sv.c, tst_now + 60000000), GF_ERR_TIMEOUT);
+  CHECK_EQ (gf_conn_timeout (p.sv.c), tst_now + 60 * TST_SECOND);
+  CHECK_EQ (gf_conn_on_timeout (p.sv.c, tst_now + 59 * TST_SECOND), GF_OK);
+  CHECK_EQ (gf_conn_on_timeout (p.sv.c, tst_now + 60 * TST_SECOND), GF_ERR_TIMEOUT);
   CHECK_EQ (p.sv.closed, 1);
   CHECK_EQ (p.sv.close_error, GF_ERR_TIMEOUT);
   CHECK_EQ (gf_conn_timeout (p.sv.c), UINT64_MAX);
@@ -635,17 +635,42 @@ test_timeouts (void)
 
   /* A rekey the peer does not answer.  */
   memset (&cc, 0, sizeof cc);
-  cc.kex_timeout_us = 2000000;
+  cc.kex_timeout_ns = 2 * TST_SECOND;
   CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
   pair_start (&p);
   pump (&p, 0);
   expect_established (&p);
   pair_authenticate (&p);
   CHECK_EQ (gf_conn_rekey (p.cl.c, tst_now), GF_OK);
-  CHECK_EQ (gf_conn_timeout (p.cl.c), tst_now + 2000000);
+  CHECK_EQ (gf_conn_timeout (p.cl.c), tst_now + 2 * TST_SECOND);
   p.cl.out.len = 0;			/* Lost.  */
-  CHECK_EQ (gf_conn_on_timeout (p.cl.c, tst_now + 2000001), GF_ERR_TIMEOUT);
+  CHECK_EQ (gf_conn_on_timeout (p.cl.c, tst_now + 2 * TST_SECOND + 1), GF_ERR_TIMEOUT);
   CHECK_EQ (p.cl.closed, 1);
+  pair_free (&p);
+}
+
+/* A duration too long to add to the time means never: it must not wrap
+   round to a deadline in the past.  */
+static void
+test_endless_timeouts (void)
+{
+  struct pair p;
+  gf_conn_config cc = config (0, 0), sc = config (1, 1);
+  uint64_t later = TST_EPOCH + 1000000 * TST_SECOND;
+
+  tst_now = TST_EPOCH;
+  cc.kex_timeout_ns = sc.kex_timeout_ns = UINT64_MAX;
+  cc.rekey_interval_ns = sc.rekey_interval_ns = UINT64_MAX;
+  CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
+  pair_start (&p);
+  CHECK_EQ (gf_conn_timeout (p.sv.c), UINT64_MAX);
+  CHECK_EQ (gf_conn_on_timeout (p.sv.c, later), GF_OK);
+  pump (&p, 0);
+  expect_established (&p);
+  pair_authenticate (&p);
+  CHECK_EQ (gf_conn_timeout (p.cl.c), UINT64_MAX);
+  CHECK_EQ (gf_conn_on_timeout (p.cl.c, later), GF_OK);
+  CHECK_EQ (p.cl.out.len, 0);		/* No rekey was started.  */
   pair_free (&p);
 }
 
@@ -705,6 +730,7 @@ main (void)
   test_services_and_extensions ();
   test_disconnect ();
   test_timeouts ();
+  test_endless_timeouts ();
   test_misuse ();
   {
     int i;

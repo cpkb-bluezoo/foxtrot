@@ -270,7 +270,7 @@ serve_one (int fd, gf_key *hostkey, gf_authkeys *keys)
   ev.channel_closed = chan_closed;
   ev.closed = on_closed;
   if (gf_session_server_new (&x.s, &cfg, &ev) != GF_OK
-      || gf_session_start (x.s, now_us ()) != GF_OK)
+      || gf_session_start (x.s, now_ns ()) != GF_OK)
     {
       fprintf (stderr, "ssh-serve: cannot start a session\n");
       gf_session_free (x.s);

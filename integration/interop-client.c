@@ -440,7 +440,7 @@ auth_ok (void *user, gf_slice none)
   printf ("AUTH OK\n");
   x->authed = 1;
   if (x->rekey)
-    return gf_conn_rekey (gf_session_conn (x->s), now_us ()) != GF_OK;
+    return gf_conn_rekey (gf_session_conn (x->s), now_ns ()) != GF_OK;
   if (x->dsl_path)
     return gf_chans_open_direct_streamlocal (x->chans, &x->chan, x->dsl_path,
                                              0, 0) != GF_OK;
@@ -1492,7 +1492,7 @@ main (int argc, char **argv)
   ev.channel_closed = chan_closed;
   ev.closed = on_closed;
   if (gf_session_client_new (&x.s, &cfg, &ev) != GF_OK
-      || gf_session_start (x.s, now_us ()) != GF_OK)
+      || gf_session_start (x.s, now_ns ()) != GF_OK)
     {
       fprintf (stderr, "cannot start\n");
       return 2;
@@ -1500,7 +1500,7 @@ main (int argc, char **argv)
   x.chans = gf_session_channels (x.s);
   r = drive (x.s, x.fd, finished, &x, 20000);
   if (gf_session_phase (x.s) != GF_PHASE_CLOSED)
-    gf_session_disconnect (x.s, now_us (), GF_DISCONNECT_BY_APPLICATION, "done");
+    gf_session_disconnect (x.s, now_ns (), GF_DISCONNECT_BY_APPLICATION, "done");
   if (x.command && !x.sftp_script)
     {
       if (x.outn < 200)

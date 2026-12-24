@@ -59,4 +59,12 @@ size_t gfi_b64_encode (const uint8_t *in, size_t n, char *out, int pad);
 long gfi_b64_decode (const char *in, size_t n, uint8_t *out, size_t cap,
                      int strict);
 
+/* The deadline AFTER nanoseconds from NOW; UINT64_MAX, which is never, if
+   that is past the end of the range.  */
+static inline uint64_t
+gfi_deadline (uint64_t now, uint64_t after)
+{
+  return after > UINT64_MAX - now ? UINT64_MAX : now + after;
+}
+
 #endif /* GF_INTERNAL_H */

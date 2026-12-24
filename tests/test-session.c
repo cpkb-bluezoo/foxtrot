@@ -36,7 +36,10 @@
 /* Two sessions wired to each other on a virtual clock, with a small
    application on each side.  */
 
-static uint64_t now = 1000000;
+#define SECOND UINT64_C (1000000000)
+#define EPOCH (UINT64_C (1700000000) * SECOND)
+
+static uint64_t now = EPOCH;
 static uint32_t chan_window;	/* For channels this test opens or accepts.  */
 static gf_key *hostkey, *userkey, *otherkey;
 
@@ -928,17 +931,17 @@ test_deadlines (void)
   memset (&o, 0, sizeof o);
   o.client_trusts = 1;
   o.client_key = userkey;
-  now = 1000000;
+  now = EPOCH;
   world_new (&w, &o);
   w.sv.hold_auth = 1;
   w.c.auto_exec = 0;
   CHECK_EQ (gf_session_timeout (w.sv.s), UINT64_MAX);
   run (&w);
   /* The earliest of the transport's rekey time and the grace time.  */
-  CHECK_EQ (gf_session_timeout (w.sv.s), now + 120000000);
-  CHECK_EQ (gf_session_on_timeout (w.sv.s, now + 119000000), GF_OK);
+  CHECK_EQ (gf_session_timeout (w.sv.s), now + 120 * SECOND);
+  CHECK_EQ (gf_session_on_timeout (w.sv.s, now + 119 * SECOND), GF_OK);
   CHECK_EQ (w.sv.closed, 0);
-  CHECK_EQ (gf_session_on_timeout (w.sv.s, now + 120000000), GF_OK);
+  CHECK_EQ (gf_session_on_timeout (w.sv.s, now + 120 * SECOND), GF_OK);
   CHECK_EQ (w.sv.closed, 1);
   pump (&w, 0);
   CHECK_EQ (w.c.closed, 1);

@@ -1248,7 +1248,7 @@ main (int argc, char **argv)
   ev.channel_failed = chan_failed;
   ev.closed = on_closed;
   if (gf_session_server_new (&x.s, &cfg, &ev) != GF_OK
-      || gf_session_start (x.s, now_us ()) != GF_OK)
+      || gf_session_start (x.s, now_ns ()) != GF_OK)
     {
       fprintf (stderr, "cannot start\n");
       return 2;

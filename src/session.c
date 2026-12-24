@@ -143,14 +143,6 @@ as_kbd_response (void *user, const gf_slice *r, size_t n)
     ? s->ev.auth_kbdint_response (s->ev.user, r, n) : 1;
 }
 
-static uint64_t
-as_unix_time (void *user)
-{
-  gf_session *s = user;
-
-  return s->ev.unix_time (s->ev.user);
-}
-
 static int
 as_authenticated (void *user, gf_slice username)
 {
@@ -759,7 +751,6 @@ session_new (gf_session **out, int server, const gf_session_config *config,
       ae.kbdint_response = events->auth_kbdint_response ? as_kbd_response : NULL;
       ae.authenticated = as_authenticated;
       ae.disconnect = as_disconnect;
-      ae.unix_time = events->unix_time ? as_unix_time : NULL;
       r = gf_auth_server_new (&s->as, &config->server_auth, &ae);
     }
   else if (r == GF_OK)
@@ -824,28 +815,28 @@ gf_session_free (gf_session *s)
 /* ------------------------------------------------------------------ */
 
 void
-gf_session_set_time (gf_session *s, uint64_t now_us)
+gf_session_set_time (gf_session *s, uint64_t now_ns)
 {
-  s->now = now_us;
+  s->now = now_ns;
 }
 
 int
-gf_session_start (gf_session *s, uint64_t now_us)
+gf_session_start (gf_session *s, uint64_t now_ns)
 {
   if (s == NULL)
     return GF_ERR_INVAL;
-  s->now = now_us;
-  return gf_conn_start (s->c, now_us);
+  s->now = now_ns;
+  return gf_conn_start (s->c, now_ns);
 }
 
 int
-gf_session_receive (gf_session *s, uint64_t now_us, const uint8_t *data,
+gf_session_receive (gf_session *s, uint64_t now_ns, const uint8_t *data,
                     size_t len)
 {
   if (s == NULL)
     return GF_ERR_INVAL;
-  s->now = now_us;
-  return gf_conn_receive (s->c, now_us, data, len);
+  s->now = now_ns;
+  return gf_conn_receive (s->c, now_ns, data, len);
 }
 
 uint64_t
@@ -864,27 +855,27 @@ gf_session_timeout (const gf_session *s)
 }
 
 int
-gf_session_on_timeout (gf_session *s, uint64_t now_us)
+gf_session_on_timeout (gf_session *s, uint64_t now_ns)
 {
   int r;
 
   if (s == NULL)
     return GF_ERR_INVAL;
-  s->now = now_us;
-  r = gf_conn_on_timeout (s->c, now_us);
+  s->now = now_ns;
+  r = gf_conn_on_timeout (s->c, now_ns);
   if (r == GF_OK && s->server && s->as != NULL && !gf_conn_is_closed (s->c))
-    gf_auth_server_on_timeout (s->as, now_us);
+    gf_auth_server_on_timeout (s->as, now_ns);
   return r;
 }
 
 int
-gf_session_disconnect (gf_session *s, uint64_t now_us, uint32_t reason,
+gf_session_disconnect (gf_session *s, uint64_t now_ns, uint32_t reason,
                        const char *description)
 {
   if (s == NULL)
     return GF_ERR_INVAL;
-  s->now = now_us;
-  return gf_conn_disconnect (s->c, now_us, reason, description);
+  s->now = now_ns;
+  return gf_conn_disconnect (s->c, now_ns, reason, description);
 }
 
 enum gf_session_phase

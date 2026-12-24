@@ -33,6 +33,9 @@
 #include "fuzz-common.h"
 #include "../tests/vectors-x509.h"
 
+/* A time the certificates are valid at.  */
+#define NOW (UINT64_C (1700000000) * 1000000000)
+
 static gf_key *ca, *user, *userpub, *hostkey;
 static uint8_t sid[32];
 #ifdef HAVE_GNUTLS
@@ -95,10 +98,10 @@ srv_answer (struct srv *s)
   unsigned how = (s->schedule >> (s->requests++ % 8 * 2)) & 3;
 
   if (how == 0)
-    return gf_auth_server_accept (s->a, 0) != GF_OK;
+    return gf_auth_server_accept (s->a, NOW) != GF_OK;
   if (how == 1)
-    return gf_auth_server_reject (s->a, 0, s->requests & 1) != GF_OK;
-  return gf_auth_server_reject (s->a, 0, 0) != GF_OK;
+    return gf_auth_server_reject (s->a, NOW, s->requests & 1) != GF_OK;
+  return gf_auth_server_reject (s->a, NOW, 0) != GF_OK;
 }
 
 static int
@@ -109,15 +112,15 @@ srv_request (void *u, const gf_auth_request *req)
   if (req->method == GF_AUTH_PUBLICKEY && !req->has_signature)
     {
       if (s->schedule & 0x8000)
-        return gf_auth_server_reject (s->a, 0, 0) != GF_OK;
-      return gf_auth_server_pk_ok (s->a, 0) != GF_OK;
+        return gf_auth_server_reject (s->a, NOW, 0) != GF_OK;
+      return gf_auth_server_pk_ok (s->a, NOW) != GF_OK;
     }
   if (req->method == GF_AUTH_KBDINT)
     {
       static const char *const prompts[] = { "a", "b" };
       static const int echo[] = { 0, 1 };
 
-      return gf_auth_server_kbdint_prompt (s->a, 0, "n", "i", 1 + (s->schedule & 1),
+      return gf_auth_server_kbdint_prompt (s->a, NOW, "n", "i", 1 + (s->schedule & 1),
                                            prompts, echo) != GF_OK;
     }
   if (s->schedule & 0x4000)
@@ -156,13 +159,6 @@ srv_disconnect (void *u, uint32_t reason)
   return 0;
 }
 
-static uint64_t
-srv_time (void *u)
-{
-  (void) u;
-  return 1700000000;
-}
-
 static void
 fuzz_server (const uint8_t *data, size_t size)
 {
@@ -197,17 +193,16 @@ fuzz_server (const uint8_t *data, size_t size)
   ev.kbdint_response = srv_kbd;
   ev.authenticated = srv_authenticated;
   ev.disconnect = srv_disconnect;
-  ev.unix_time = srv_time;
   if (gf_auth_server_new (&s.a, &cfg, &ev) != GF_OK)
     abort ();
   hb = gf_key_blob (hostkey, &hl);
-  if (gf_auth_server_start (s.a, 0, sid, sizeof sid, hb, hl) != GF_OK)
+  if (gf_auth_server_start (s.a, NOW, sid, sizeof sid, hb, hl) != GF_OK)
     abort ();
   while (!s.stop && fuzz_frame (&data, &size, &frame, &flen))
     {
       if (flen == 0 || frame[0] < 50 || frame[0] > 79)
         continue;
-      (void) gf_auth_server_input (s.a, 1, frame, flen);
+      (void) gf_auth_server_input (s.a, NOW, frame, flen);
       if (s.pending && !gf_auth_server_is_done (s.a))
         {
           s.pending = 0;
@@ -249,7 +244,7 @@ cli_kbd (void *u, gf_slice name, gf_slice instr, size_t n, const gf_slice *promp
   (void) echo;
   for (i = 0; i < n && i < GF_AUTH_MAX_PROMPTS; i++)
     answers[i] = "x";
-  return gf_auth_client_kbdint_respond (c->a, 0, n, answers) != GF_OK;
+  return gf_auth_client_kbdint_respond (c->a, NOW, n, answers) != GF_OK;
 }
 
 static int
@@ -262,10 +257,10 @@ cli_sign (void *u, const gf_key *key, enum gf_sigalg alg, gf_slice data)
   (void) key;
   if (gf_key_sign (user, alg, data.data, data.len, sig, sizeof sig, &n) != GF_OK)
     {
-      (void) gf_auth_client_sign_fail (c->a, 0);
+      (void) gf_auth_client_sign_fail (c->a, NOW);
       return 0;
     }
-  (void) gf_auth_client_sign_respond (c->a, 0, sig, n);
+  (void) gf_auth_client_sign_respond (c->a, NOW, sig, n);
   return 0;
 }
 
@@ -332,13 +327,13 @@ fuzz_client (const uint8_t *data, size_t size)
   data++;
   size--;
   hb = gf_key_blob (hostkey, &hl);
-  if (gf_auth_client_start (c.a, 0, sid, sizeof sid, hb, hl) != GF_OK)
+  if (gf_auth_client_start (c.a, NOW, sid, sizeof sid, hb, hl) != GF_OK)
     abort ();
   while (!c.stop && fuzz_frame (&data, &size, &frame, &flen))
     {
       if (flen == 0 || frame[0] < 50 || frame[0] > 79)
         continue;
-      (void) gf_auth_client_input (c.a, 1, frame, flen);
+      (void) gf_auth_client_input (c.a, NOW, frame, flen);
     }
   gf_auth_client_free (c.a);
 }

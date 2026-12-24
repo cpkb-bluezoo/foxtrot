@@ -38,13 +38,26 @@
 #include <foxtrot/session.h>
 #include <foxtrot/status.h>
 
+/* Nanoseconds since the Unix epoch: the wall clock at the first call, and
+   the monotonic clock since.  */
 static uint64_t
-now_us (void)
+now_ns (void)
 {
+  static uint64_t offset;
+  static int started;
   struct timespec ts;
+  uint64_t mono;
 
   clock_gettime (CLOCK_MONOTONIC, &ts);
-  return (uint64_t) ts.tv_sec * 1000000 + (uint64_t) ts.tv_nsec / 1000;
+  mono = (uint64_t) ts.tv_sec * 1000000000 + (uint64_t) ts.tv_nsec;
+  if (!started)
+    {
+      clock_gettime (CLOCK_REALTIME, &ts);
+      offset = (uint64_t) ts.tv_sec * 1000000000 + (uint64_t) ts.tv_nsec
+               - mono;
+      started = 1;
+    }
+  return offset + mono;
 }
 
 /* The test pattern for bulk transfers: byte I of the stream.  */
@@ -80,12 +93,12 @@ sock_write (int fd, const uint8_t *data, size_t len)
 static int
 drive (gf_session *s, int fd, int (*done) (void *), void *user, int timeout_ms)
 {
-  uint64_t deadline = now_us () + (uint64_t) timeout_ms * 1000;
+  uint64_t deadline = now_ns () + (uint64_t) timeout_ms * 1000000;
 
   for (;;)
     {
       struct pollfd pfd = { fd, POLLIN, 0 };
-      uint64_t t = gf_session_timeout (s), n = now_us ();
+      uint64_t t = gf_session_timeout (s), n = now_ns ();
       int wait, r;
       uint8_t buf[16384];
       ssize_t got;
@@ -94,10 +107,10 @@ drive (gf_session *s, int fd, int (*done) (void *), void *user, int timeout_ms)
         return 0;
       if (n >= deadline)
         return -2;
-      wait = (int) ((deadline - n) / 1000) + 1;
+      wait = (int) ((deadline - n) / 1000000) + 1;
       if (t != UINT64_MAX)
         {
-          int tw = t > n ? (int) ((t - n) / 1000) + 1 : 0;
+          int tw = t > n ? (int) ((t - n) / 1000000) + 1 : 0;
 
           if (tw < wait)
             wait = tw;
@@ -110,13 +123,13 @@ drive (gf_session *s, int fd, int (*done) (void *), void *user, int timeout_ms)
           got = read (fd, buf, sizeof buf);
           if (got <= 0)
             return gf_session_phase (s) == GF_PHASE_CLOSED ? 0 : -1;
-          r = gf_session_receive (s, now_us (), buf, (size_t) got);
+          r = gf_session_receive (s, now_ns (), buf, (size_t) got);
           if (r < 0 && gf_session_phase (s) != GF_PHASE_CLOSED)
             return r;
         }
       else
         {
-          r = gf_session_on_timeout (s, now_us ());
+          r = gf_session_on_timeout (s, now_ns ());
           if (r < 0 && gf_session_phase (s) != GF_PHASE_CLOSED)
             return r;
         }

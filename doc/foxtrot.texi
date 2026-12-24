@@ -70,7 +70,8 @@ libgcrypt; incremental parsers that deliver semantic events; reactive state
 machines that never block and never own a socket.  The library does no I/O.
 The caller reads bytes from its transport and hands them to
 @code{gf_conn_receive}, and the connection calls back with the bytes to
-write.  Time is a caller-supplied clock in microseconds.  Because nothing is
+write.  The caller supplies the time too, as
+nanoseconds since the Unix epoch on a clock that does not go backwards.  Because nothing is
 hidden in the library, the same code runs under any event loop, in tests
 with a virtual clock and in-memory pipes, and in programs that cannot have a
 thread or a signal handler.
@@ -425,8 +426,10 @@ verified certificate, what its @samp{force-command} is
 (@code{gf_session_force_command}, which it must run in place of whatever
 the client requested), and whether @samp{verify-required} is set, and may
 still say no (a revocation list, by serial or key id).  With no CAs
-configured no certificate is accepted.  The wall clock is
-@code{unix_time} in the events, or @code{time(2)}.
+configured no certificate is accepted.  The dates are judged by the time
+the application passed with the request.  A time before September 2001 is
+taken to be something other than a wall clock (a count since the system
+started, say) and no certificate is accepted.
 
 @cindex permit-pty
 @cindex permit-port-forwarding

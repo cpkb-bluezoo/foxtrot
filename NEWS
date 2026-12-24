@@ -1,5 +1,13 @@
 foxtrot NEWS - history of user-visible changes.
 
+* Noteworthy changes in release ?.? (????-??-??) [?]
+
+** Incompatible change: every time the library takes is now NOW_NS, nanoseconds since the Unix epoch on a clock that does not go backwards, in place of microseconds on any such clock.  The type has not changed, so a caller still passing microseconds compiles, but its timeouts run a thousand times too long.  Timeouts follow: kex_timeout_us, rekey_interval_us and grace_us are now kex_timeout_ns, rekey_interval_ns and grace_ns.
+
+** The unix_time events are gone and the library no longer reads time(2): a server judges a user's certificate by the time it is passed, and accepts none when that time is before September 2001.
+
+** A timeout too long to add to the time no longer wraps round to one in the past.
+
 * Noteworthy changes in release 0.0.1 (2026-11-28) [alpha]
 
 ** First release.  foxtrot is an SSH-2 engine that does no I/O: the application hands it the bytes it receives and writes those it is given back.  The API and ABI may still change.

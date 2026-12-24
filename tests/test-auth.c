@@ -67,7 +67,6 @@ struct ap
   uint8_t srv_sk_flags;
   uint32_t srv_sk_counter;
   char srv_force[64];
-  uint64_t unix_now;
   char srv_user[64];
   enum gf_auth_method last_method;
 
@@ -190,12 +189,6 @@ srv_kbd_response (void *user, const gf_slice *r, size_t n)
 
   return (ok ? gf_auth_server_accept (x->srv, tst_now)
              : gf_auth_server_reject (x->srv, tst_now, 0)) != GF_OK;
-}
-
-static uint64_t
-srv_unix_time (void *user)
-{
-  return ((struct ap *) user)->unix_now;
 }
 
 static int
@@ -454,7 +447,6 @@ ap_new (struct ap *x, const gf_auth_server_config *scfg,
   x->sc.host_keys = &hostkey;
   x->sc.nhost_keys = 1;
   x->sc.announce_hostbound = scfg->hostbound;
-  x->unix_now = 1700000000;
   CHECK_EQ (pair_new (&x->p, &x->cc, &x->sc), GF_OK);
   x->p.sv.hook = x->p.cl.hook = x;
   x->p.sv.on_established = srv_on_established;
@@ -471,7 +463,6 @@ ap_new (struct ap *x, const gf_auth_server_config *scfg,
   se.kbdint_response = srv_kbd_response;
   se.authenticated = srv_authenticated;
   se.disconnect = srv_disconnect;
-  se.unix_time = srv_unix_time;
   CHECK_EQ (gf_auth_server_new (&x->srv, scfg, &se), GF_OK);
 
   if (cr != NULL)
@@ -1156,15 +1147,32 @@ test_limits_and_timeout (void)
   ap_free (&x);
 
   /* The grace time.  */
-  tst_now = 5000000;
+  tst_now = TST_EPOCH;
   ready (&x, GF_AUTH_PASSWORD, 0);
-  CHECK_EQ (gf_auth_server_timeout (x.srv), tst_now + 120000000);
-  CHECK_EQ (gf_auth_server_on_timeout (x.srv, tst_now + 119000000), GF_OK);
+  CHECK_EQ (gf_auth_server_timeout (x.srv), tst_now + 120 * TST_SECOND);
+  CHECK_EQ (gf_auth_server_on_timeout (x.srv, tst_now + 119 * TST_SECOND), GF_OK);
   CHECK_EQ (x.srv_disconnect, 0);
-  CHECK_EQ (gf_auth_server_on_timeout (x.srv, tst_now + 120000000),
+  CHECK_EQ (gf_auth_server_on_timeout (x.srv, tst_now + 120 * TST_SECOND),
             GF_ERR_TIMEOUT);
   CHECK_EQ (x.srv_disconnect, GF_DISCONNECT_CONNECTION_LOST);
   CHECK_EQ (gf_auth_server_timeout (x.srv), UINT64_MAX);
+  ap_free (&x);
+}
+
+/* A grace time too long to add to the time means no grace time limit.  */
+static void
+test_endless_grace (void)
+{
+  gf_auth_server_config sc = srv_config (GF_AUTH_PASSWORD);
+  struct ap x;
+
+  tst_now = TST_EPOCH;
+  sc.grace_ns = UINT64_MAX;
+  ap_new (&x, &sc, NULL);
+  ap_run (&x);
+  CHECK_EQ (gf_auth_server_timeout (x.srv), UINT64_MAX);
+  CHECK_EQ (gf_auth_server_on_timeout (x.srv, TST_EPOCH + TST_SECOND), GF_OK);
+  CHECK_EQ (x.srv_disconnect, 0);
   ap_free (&x);
 }
 
@@ -1695,22 +1703,64 @@ test_certificates (void)
   ap_free (&x);
 
   /* Before and after the validity period, and at its last second.  */
+  tst_now = UINT64_C (1500000000) * TST_SECOND;
   cert_login (&x, both, 2, ck[0], "alice", "192.0.2.77", 0);
-  x.unix_now = 1500000000;
   ap_run (&x);
   CHECK_EQ (x.srv_requests, 0);
   CHECK_EQ (x.cli_authenticated, 0);
   ap_free (&x);
+  tst_now = UINT64_C (4102358400) * TST_SECOND;
   cert_login (&x, both, 2, ck[0], "alice", "192.0.2.77", 0);
-  x.unix_now = 4102358400u;
   ap_run (&x);
   CHECK_EQ (x.srv_requests, 0);
   ap_free (&x);
+  tst_now = UINT64_C (4102358399) * TST_SECOND;
   cert_login (&x, both, 2, ck[0], "alice", "192.0.2.77", 0);
-  x.unix_now = 4102358399u;
   ap_run (&x);
   CHECK_EQ (x.cli_authenticated, 1);
   ap_free (&x);
+
+  tst_now = TST_EPOCH;
+
+  /* A time that is no wall clock, here ten days of uptime counted in
+     microseconds, is in no certificate's dates: not even in those of one
+     that has no start, which would otherwise never have expired.  */
+  {
+    static const char *const names[] = { "alice" };
+    static const uint64_t clocks[] = {
+      0, UINT64_C (864000000000)
+    };
+    gf_key *ca = NULL, *plain = NULL, *cert = NULL, *both_parts = NULL;
+    gf_cert_spec spec;
+
+    memset (&spec, 0, sizeof spec);
+    spec.type = GF_CERT_USER;
+    spec.serial = 1;
+    spec.key_id = "expired in 2020";
+    spec.principals = names;
+    spec.nprincipals = 1;
+    spec.valid_before = 1600000000;
+    CHECK_EQ (gf_key_from_openssh_private (&ca, vec_ca_ed_private,
+                                           strlen (vec_ca_ed_private)), GF_OK);
+    CHECK_EQ (gf_key_from_openssh_private (&plain, vec_ed_private,
+                                           strlen (vec_ed_private)), GF_OK);
+    CHECK_EQ (gf_cert_sign (&cert, ca, plain, &spec, 0), GF_OK);
+    CHECK_EQ (gf_key_with_certificate (plain, cert, &both_parts), GF_OK);
+    for (i = 0; i < 2; i++)
+      {
+        tst_now = clocks[i];
+        cert_login (&x, both, 2, both_parts, "alice", NULL, 0);
+        ap_run (&x);
+        CHECK_EQ (x.cli_authenticated, 0);
+        CHECK_EQ (x.srv_requests, 0);
+        ap_free (&x);
+      }
+    tst_now = TST_EPOCH;
+    gf_key_free (ca);
+    gf_key_free (plain);
+    gf_key_free (cert);
+    gf_key_free (both_parts);
+  }
 
   /* source-address: outside the range, no address known, an IPv4 client
      seen through an IPv6 socket, not an address at all.  */
@@ -1760,23 +1810,16 @@ test_certificates (void)
   /* Certificates that are not usable: an unknown critical
      option, a certificate for hosts, one past its time.  */
   {
-    static const struct
-    {
-      const char *cert;
-      uint64_t now;
-    } bad[] = {
-      { vec_unknown_critical_cert, 1700000000 },
-      { vec_expired_cert, 1700000000 },
-      { vec_future_cert, 1700000000 },
-      { vec_ed_host_cert, 1700000000 }
+    const char *const bad[] = {
+      vec_unknown_critical_cert, vec_expired_cert, vec_future_cert,
+      vec_ed_host_cert
     };
 
     for (i = 0; i < 4; i++)
       {
-        gf_key *k = cert_key (vec_ed_private, bad[i].cert);
+        gf_key *k = cert_key (vec_ed_private, bad[i]);
 
         cert_login (&x, both, 2, k, "alice", "192.0.2.77", 0);
-        x.unix_now = bad[i].now;
         ap_run (&x);
         CHECK_EQ (x.cli_authenticated, 0);
         CHECK_EQ (x.srv_requests, 0);
@@ -2671,16 +2714,17 @@ test_x509 (void)
   CHECK_EQ (x.cli_authenticated, 0);
   ap_free (&x);
   /* By the server's clock: before the certificates and after them. */
+  tst_now = UINT64_C (1500000000) * TST_SECOND;
   x509_login (&x, root, user, 0);
-  x.unix_now = 1500000000;
   ap_run (&x);
   CHECK_EQ (x.srv_requests, 0);
   ap_free (&x);
+  tst_now = UINT64_C (4200000000) * TST_SECOND;
   x509_login (&x, root, user, 0);
-  x.unix_now = 4200000000u;
   ap_run (&x);
   CHECK_EQ (x.srv_requests, 0);
   ap_free (&x);
+  tst_now = TST_EPOCH;
   /* The application can still say no. */
   x509_login (&x, root, user, 0);
   x.accept_certs = 0;
@@ -2842,6 +2886,7 @@ main (void)
   test_protocol_errors ();
   test_refused_keys ();
   test_limits_and_timeout ();
+  test_endless_grace ();
   test_certificates ();
   test_security_keys ();
   test_security_key_client ();

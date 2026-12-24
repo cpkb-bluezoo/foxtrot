@@ -57,7 +57,7 @@
    The session has the phases HANDSHAKE (key exchange), AUTH and READY
    (authenticated; channels allowed), then CLOSED.
 
-   Time is the caller's clock in microseconds, as everywhere.  Calls that
+   Time is the caller's NOW_NS, as everywhere (conn.h).  Calls that
    take a time update the session's idea of it; the channel functions do
    not take one, and use the time of the last call that did (or of
    gf_session_set_time).  Threading: one session is used from one thread at
@@ -98,10 +98,6 @@ typedef struct gf_session_events
   int (*rekeyed) (void *user, const gf_conn_info *info);
   /* Client: trust this host key?  Return 0 to trust it.  */
   int (*host_key) (void *user, const gf_key *key);
-  /* The wall clock in seconds since 1970, for the validity of
-     certificates (a server's user certificates; see auth.h).  Optional:
-     without it the library reads time(2).  */
-  uint64_t (*unix_time) (void *user);
   /* SSH_MSG_DEBUG from the peer.  The text is the peer's; sanitize it.  */
   void (*debug) (void *user, int always_display, gf_slice text);
   /* The peer did not understand our packet number SEQ.  */
@@ -189,15 +185,15 @@ int gf_session_server_new (gf_session **out, const gf_session_config *config,
 void gf_session_free (gf_session *s);
 
 /* Send our identification and start the key exchange.  */
-int gf_session_start (gf_session *s, uint64_t now_us);
+int gf_session_start (gf_session *s, uint64_t now_ns);
 /* Bytes from the transport.  */
-int gf_session_receive (gf_session *s, uint64_t now_us, const uint8_t *data,
+int gf_session_receive (gf_session *s, uint64_t now_ns, const uint8_t *data,
                         size_t len);
 /* When to call gf_session_on_timeout, or UINT64_MAX.  */
 uint64_t gf_session_timeout (const gf_session *s);
-int gf_session_on_timeout (gf_session *s, uint64_t now_us);
-void gf_session_set_time (gf_session *s, uint64_t now_us);
-int gf_session_disconnect (gf_session *s, uint64_t now_us, uint32_t reason,
+int gf_session_on_timeout (gf_session *s, uint64_t now_ns);
+void gf_session_set_time (gf_session *s, uint64_t now_ns);
+int gf_session_disconnect (gf_session *s, uint64_t now_ns, uint32_t reason,
                            const char *description);
 
 enum gf_session_phase gf_session_phase (const gf_session *s);

@@ -67,7 +67,11 @@ struct end
   void *hook;
 };
 
-static uint64_t tst_now = 1000000;
+#define TST_SECOND UINT64_C (1000000000)
+/* Where the virtual clock starts: a time in the certificates' dates.  */
+#define TST_EPOCH (UINT64_C (1700000000) * TST_SECOND)
+
+static uint64_t tst_now = TST_EPOCH;
 
 static int
 end_write (void *user, const uint8_t *data, size_t len)

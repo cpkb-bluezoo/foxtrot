@@ -23,7 +23,7 @@
    application routes the messages numbered 50 to 79 that gf_conn delivers
    to gf_auth_server_input or gf_auth_client_input, and each machine sends
    its own through a send callback, normally gf_conn_send.  Time is a
-   caller-supplied clock in microseconds, as everywhere.
+   caller's NOW_NS, as everywhere (conn.h).
 
    Methods:
 
@@ -192,10 +192,6 @@ typedef struct gf_auth_server_events
   int (*kbdint_response) (void *user, const gf_slice *responses, size_t n);
   /* Authentication succeeded for USER.  The service is ssh-connection.  */
   int (*authenticated) (void *user, gf_slice username);
-  /* The wall clock in seconds since 1970, for the validity of
-     certificates.  Optional: without it the machine reads time(2), which
-     does no I/O.  */
-  uint64_t (*unix_time) (void *user);
   /* The machine wants the connection ended, for REASON (an
      enum gf_disconnect value).  Required.  */
   int (*disconnect) (void *user, uint32_t reason);
@@ -206,7 +202,7 @@ typedef struct gf_auth_server_config
   unsigned methods;		/* Offered methods; 0: publickey.  */
   int hostbound;		/* Accept the host-bound public key method.  */
   unsigned max_failures;	/* 0: 6.  */
-  uint64_t grace_us;		/* 0: 120 seconds.  */
+  uint64_t grace_ns;		/* 0: 120 seconds.  */
   /* The CA keys whose user certificates are accepted, and the client's
      address in text (the "source-address" option is checked against it; a
      certificate with that option fails if it is NULL).  Neither is copied:
@@ -240,30 +236,30 @@ void gf_auth_server_free (gf_auth_server *a);
 
 /* Tell it the session identifier and our host key blob once the
    transport is established (gf_conn_info).  Starts the grace time.  */
-int gf_auth_server_start (gf_auth_server *a, uint64_t now_us,
+int gf_auth_server_start (gf_auth_server *a, uint64_t now_ns,
                           const uint8_t *session_id, size_t session_id_len,
                           const uint8_t *host_key_blob, size_t host_key_len);
 
 /* A message numbered 50 to 79 from the client.  Returns GF_OK, or an error
    after which the machine has asked for the connection to be ended.  */
-int gf_auth_server_input (gf_auth_server *a, uint64_t now_us,
+int gf_auth_server_input (gf_auth_server *a, uint64_t now_ns,
                           const uint8_t *payload, size_t len);
 
 /* Answers.  Each is valid once, after a request.  */
-int gf_auth_server_accept (gf_auth_server *a, uint64_t now_us);
-int gf_auth_server_reject (gf_auth_server *a, uint64_t now_us,
+int gf_auth_server_accept (gf_auth_server *a, uint64_t now_ns);
+int gf_auth_server_reject (gf_auth_server *a, uint64_t now_ns,
                            int partial_success);
-int gf_auth_server_pk_ok (gf_auth_server *a, uint64_t now_us);
+int gf_auth_server_pk_ok (gf_auth_server *a, uint64_t now_ns);
 /* Ask the client NPROMPTS questions.  PROMPTS are NUL-terminated UTF-8;
    ECHO says which answers may be shown as typed.  */
-int gf_auth_server_kbdint_prompt (gf_auth_server *a, uint64_t now_us,
+int gf_auth_server_kbdint_prompt (gf_auth_server *a, uint64_t now_ns,
                                   const char *name, const char *instruction,
                                   size_t nprompts, const char *const *prompts,
                                   const int *echo);
 
 /* Send a banner (RFC 4252 section 5.4), UTF-8 and without control
    characters.  Allowed before success.  */
-int gf_auth_server_banner (gf_auth_server *a, uint64_t now_us,
+int gf_auth_server_banner (gf_auth_server *a, uint64_t now_ns,
                            const char *text);
 
 /* After the authenticated event for a user who presented a certificate:
@@ -278,7 +274,7 @@ int gf_auth_server_force_command (const gf_auth_server *a, gf_slice *cmd);
 int gf_auth_server_permits (const gf_auth_server *a, const char *permission);
 
 uint64_t gf_auth_server_timeout (const gf_auth_server *a);
-int gf_auth_server_on_timeout (gf_auth_server *a, uint64_t now_us);
+int gf_auth_server_on_timeout (gf_auth_server *a, uint64_t now_ns);
 int gf_auth_server_is_done (const gf_auth_server *a);
 
 /* ================================================================== */
@@ -355,24 +351,24 @@ int gf_auth_client_extension (gf_auth_client *a, gf_slice name, gf_slice value);
 /* Begin: the session identifier and the host key blob of the connection
    (gf_conn_info), and send the first request.  Call once the service
    request was accepted.  */
-int gf_auth_client_start (gf_auth_client *a, uint64_t now_us,
+int gf_auth_client_start (gf_auth_client *a, uint64_t now_ns,
                           const uint8_t *session_id, size_t session_id_len,
                           const uint8_t *host_key_blob, size_t host_key_len);
 
-int gf_auth_client_input (gf_auth_client *a, uint64_t now_us,
+int gf_auth_client_input (gf_auth_client *a, uint64_t now_ns,
                           const uint8_t *payload, size_t len);
 
 /* Answer keyboard-interactive prompts: one response per prompt.  */
-int gf_auth_client_kbdint_respond (gf_auth_client *a, uint64_t now_us,
+int gf_auth_client_kbdint_respond (gf_auth_client *a, uint64_t now_ns,
                                    size_t n, const char *const *responses);
 
 /* Answer the sign event: the signature blob, or that there is none.
    GF_ERR_STATE if nothing was asked.  A signature that does not verify as
    KEY's for the data (or whose token was not touched) skips the key as a
    failure would.  */
-int gf_auth_client_sign_respond (gf_auth_client *a, uint64_t now_us,
+int gf_auth_client_sign_respond (gf_auth_client *a, uint64_t now_ns,
                                  const uint8_t *sig, size_t len);
-int gf_auth_client_sign_fail (gf_auth_client *a, uint64_t now_us);
+int gf_auth_client_sign_fail (gf_auth_client *a, uint64_t now_ns);
 
 int gf_auth_client_is_done (const gf_auth_client *a);
 

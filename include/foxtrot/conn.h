@@ -24,10 +24,18 @@
 
    Like everything else here it does no I/O and never blocks.  The caller
    hands it the bytes it reads from its socket with gf_conn_receive, and
-   the connection calls back with the bytes to write.  Time is a
-   caller-supplied monotonic clock in MICROSECONDS, passed to every call
-   that can need it, so the library behaves identically under a simulated
-   clock.  gf_conn_timeout says when to call gf_conn_on_timeout next.  All
+   the connection calls back with the bytes to write.  gf_conn_timeout says when
+   to call gf_conn_on_timeout next.
+
+   Time is supplied by the caller, as NOW_NS: nanoseconds since the Unix
+   epoch, on a clock that does not go backwards, the same in every call and
+   for every connection.  An application makes one from the wall time when
+   it starts and its monotonic clock since.  The library reads no clock of
+   its own, so it behaves identically under a simulated one.  The times it
+   hands back (gf_conn_timeout) are on the same clock.  It is also the time
+   at which a server judges whether a user's certificate is valid, and a
+   time before September 2001 is taken to be no wall clock: no certificate
+   is accepted then.  A timeout too long to add to the time never comes.  All
    callbacks are invoked synchronously from inside the call that caused
    them, and must not free the connection (call gf_conn_disconnect and
    free it afterwards).
@@ -206,10 +214,10 @@ typedef struct gf_conn_config
      (0: one hour).  The first is RFC 4253 section 9's advice.  */
   uint64_t rekey_bytes;
   uint64_t rekey_packets;
-  uint64_t rekey_interval_us;
+  uint64_t rekey_interval_ns;
   /* A key exchange, the first or a rekey, must finish within this long of
      starting (0: 60 s).  */
-  uint64_t kex_timeout_us;
+  uint64_t kex_timeout_ns;
 } gf_conn_config;
 
 typedef struct gf_conn gf_conn;
@@ -225,28 +233,28 @@ void gf_conn_free (gf_conn *c);
 
 /* Send our identification and KEXINIT.  Both ends call this once, as soon
    as the transport is connected.  */
-int gf_conn_start (gf_conn *c, uint64_t now_us);
+int gf_conn_start (gf_conn *c, uint64_t now_ns);
 
 /* Feed bytes read from the transport.  All of them are consumed; a
    partial packet is held internally.  Returns GF_OK, or a negative status
    after which the connection is closed (a DISCONNECT has been sent if
    the protocol allowed it).  */
-int gf_conn_receive (gf_conn *c, uint64_t now_us, const uint8_t *data,
+int gf_conn_receive (gf_conn *c, uint64_t now_ns, const uint8_t *data,
                      size_t len);
 
 /* The next time gf_conn_on_timeout is due, or UINT64_MAX for never.  */
 uint64_t gf_conn_timeout (const gf_conn *c);
-int gf_conn_on_timeout (gf_conn *c, uint64_t now_us);
+int gf_conn_on_timeout (gf_conn *c, uint64_t now_ns);
 
 /* Client: ask for the service NAME (after established).  */
-int gf_conn_request_service (gf_conn *c, uint64_t now_us, const char *name);
+int gf_conn_request_service (gf_conn *c, uint64_t now_ns, const char *name);
 
 /* Send a message of number 50 or more (PAYLOAD includes the number; at
    most GF_MAX_PAYLOAD bytes).  Allowed once established.  During a key
    exchange the message is held, up to a limit, after which GF_ERR_AGAIN
    is returned and the message is not queued: retry after the rekeyed
    event.  */
-int gf_conn_send (gf_conn *c, uint64_t now_us, const uint8_t *payload,
+int gf_conn_send (gf_conn *c, uint64_t now_ns, const uint8_t *payload,
                   size_t len);
 
 /* From inside the message callback: answer the message being delivered
@@ -255,16 +263,16 @@ int gf_conn_send (gf_conn *c, uint64_t now_us, const uint8_t *payload,
 int gf_conn_reject_message (gf_conn *c);
 
 /* Send SSH_MSG_IGNORE with DATA (traffic padding, keepalive).  */
-int gf_conn_send_ignore (gf_conn *c, uint64_t now_us, const uint8_t *data,
+int gf_conn_send_ignore (gf_conn *c, uint64_t now_ns, const uint8_t *data,
                          size_t len);
 
 /* Send SSH_MSG_DEBUG.  TEXT is UTF-8.  */
-int gf_conn_send_debug (gf_conn *c, uint64_t now_us, int always_display,
+int gf_conn_send_debug (gf_conn *c, uint64_t now_ns, int always_display,
                         const char *text);
 
 /* Start a key exchange now (also happens by itself when due).  Not before
    gf_conn_set_authenticated: GF_ERR_STATE.  */
-int gf_conn_rekey (gf_conn *c, uint64_t now_us);
+int gf_conn_rekey (gf_conn *c, uint64_t now_ns);
 
 /* Tell the transport that the user has authenticated (the session does).
    Until then nothing rekeys: not when due, which is put off until now, and
@@ -278,7 +286,7 @@ int gf_conn_set_authenticated (gf_conn *c);
 
 /* Send DISCONNECT with REASON and DESCRIPTION (may be NULL) and close.  The
    caller then closes the transport.  */
-int gf_conn_disconnect (gf_conn *c, uint64_t now_us, uint32_t reason,
+int gf_conn_disconnect (gf_conn *c, uint64_t now_ns, uint32_t reason,
                         const char *description);
 
 int gf_conn_is_established (const gf_conn *c);

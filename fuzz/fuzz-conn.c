@@ -82,7 +82,7 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
   gf_key *keys[1];
   size_t chunk, pos = 0;
   int server;
-  uint64_t now = 1000;
+  uint64_t now = UINT64_C (1700000000) * 1000000000;
 
   if (size < 3)
     return 0;
@@ -116,7 +116,7 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
         break;
       pos += n;
     }
-  (void) gf_conn_on_timeout (c, now + 3600u * 1000000u);
+  (void) gf_conn_on_timeout (c, now + UINT64_C (3600) * 1000000000);
   gf_conn_free (c);
   return 0;
 }

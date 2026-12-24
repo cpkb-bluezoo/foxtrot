@@ -10,47 +10,47 @@ int \fBgf_auth_server_new\fP (gf_auth_server **out,
         const gf_auth_server_config *config,
         const gf_auth_server_events *events);
 void \fBgf_auth_server_free\fP (gf_auth_server *a);
-int \fBgf_auth_server_start\fP (gf_auth_server *a, uint64_t now_us,
+int \fBgf_auth_server_start\fP (gf_auth_server *a, uint64_t now_ns,
         const uint8_t *session_id, size_t session_id_len,
         const uint8_t *host_key_blob, size_t host_key_len);
-int \fBgf_auth_server_input\fP (gf_auth_server *a, uint64_t now_us,
+int \fBgf_auth_server_input\fP (gf_auth_server *a, uint64_t now_ns,
         const uint8_t *payload, size_t len);
-int \fBgf_auth_server_accept\fP (gf_auth_server *a, uint64_t now_us);
-int \fBgf_auth_server_reject\fP (gf_auth_server *a, uint64_t now_us,
+int \fBgf_auth_server_accept\fP (gf_auth_server *a, uint64_t now_ns);
+int \fBgf_auth_server_reject\fP (gf_auth_server *a, uint64_t now_ns,
         int partial_success);
-int \fBgf_auth_server_pk_ok\fP (gf_auth_server *a, uint64_t now_us);
-int \fBgf_auth_server_kbdint_prompt\fP (gf_auth_server *a, uint64_t now_us,
+int \fBgf_auth_server_pk_ok\fP (gf_auth_server *a, uint64_t now_ns);
+int \fBgf_auth_server_kbdint_prompt\fP (gf_auth_server *a, uint64_t now_ns,
         const char *name, const char *instruction, size_t nprompts,
         const char *const *prompts, const int *echo);
-int \fBgf_auth_server_banner\fP (gf_auth_server *a, uint64_t now_us,
+int \fBgf_auth_server_banner\fP (gf_auth_server *a, uint64_t now_ns,
         const char *text);
 int \fBgf_auth_server_force_command\fP (const gf_auth_server *a, gf_slice *cmd);
 int \fBgf_auth_server_permits\fP (const gf_auth_server *a, const char *permission);
 uint64_t \fBgf_auth_server_timeout\fP (const gf_auth_server *a);
-int \fBgf_auth_server_on_timeout\fP (gf_auth_server *a, uint64_t now_us);
+int \fBgf_auth_server_on_timeout\fP (gf_auth_server *a, uint64_t now_ns);
 int \fBgf_auth_server_is_done\fP (const gf_auth_server *a);
 int \fBgf_auth_client_new\fP (gf_auth_client **out,
         const gf_auth_client_config *config,
         const gf_auth_client_events *events);
 void \fBgf_auth_client_free\fP (gf_auth_client *a);
 int \fBgf_auth_client_extension\fP (gf_auth_client *a, gf_slice name, gf_slice value);
-int \fBgf_auth_client_start\fP (gf_auth_client *a, uint64_t now_us,
+int \fBgf_auth_client_start\fP (gf_auth_client *a, uint64_t now_ns,
         const uint8_t *session_id, size_t session_id_len,
         const uint8_t *host_key_blob, size_t host_key_len);
-int \fBgf_auth_client_input\fP (gf_auth_client *a, uint64_t now_us,
+int \fBgf_auth_client_input\fP (gf_auth_client *a, uint64_t now_ns,
         const uint8_t *payload, size_t len);
-int \fBgf_auth_client_kbdint_respond\fP (gf_auth_client *a, uint64_t now_us,
+int \fBgf_auth_client_kbdint_respond\fP (gf_auth_client *a, uint64_t now_ns,
         size_t n, const char *const *responses);
-int \fBgf_auth_client_sign_respond\fP (gf_auth_client *a, uint64_t now_us,
+int \fBgf_auth_client_sign_respond\fP (gf_auth_client *a, uint64_t now_ns,
         const uint8_t *sig, size_t len);
-int \fBgf_auth_client_sign_fail\fP (gf_auth_client *a, uint64_t now_us);
+int \fBgf_auth_client_sign_fail\fP (gf_auth_client *a, uint64_t now_ns);
 int \fBgf_auth_client_is_done\fP (const gf_auth_client *a);
 .fi
 .SH DESCRIPTION
 .PP
 User authentication (RFC 4252, RFC 4256), as client and server state machines.
 .PP
-They sit on top of the transport (conn.h) but do not depend on it.  The application routes the messages numbered 50 to 79 that gf_conn delivers to gf_auth_server_input or gf_auth_client_input, and each machine sends its own through a send callback, normally gf_conn_send.  Time is a caller\-supplied clock in microseconds, as everywhere.
+They sit on top of the transport (conn.h) but do not depend on it.  The application routes the messages numbered 50 to 79 that gf_conn delivers to gf_auth_server_input or gf_auth_client_input, and each machine sends its own through a send callback, normally gf_conn_send.  Time is a caller's NOW_NS, as everywhere (conn.h).
 .PP
 Methods:
 .PP
@@ -195,10 +195,6 @@ typedef struct gf_auth_server_events
   int (*kbdint_response) (void *user, const gf_slice *responses, size_t n);
   /* Authentication succeeded for USER.  The service is ssh\-connection.  */
   int (*authenticated) (void *user, gf_slice username);
-  /* The wall clock in seconds since 1970, for the validity of
-     certificates.  Optional: without it the machine reads time(2), which
-     does no I/O.  */
-  uint64_t (*unix_time) (void *user);
   /* The machine wants the connection ended, for REASON (an
      enum gf_disconnect value).  Required.  */
   int (*disconnect) (void *user, uint32_t reason);
@@ -211,7 +207,7 @@ typedef struct gf_auth_server_config
   unsigned methods;		/* Offered methods; 0: publickey.  */
   int hostbound;		/* Accept the host\-bound public key method.  */
   unsigned max_failures;	/* 0: 6.  */
-  uint64_t grace_us;		/* 0: 120 seconds.  */
+  uint64_t grace_ns;		/* 0: 120 seconds.  */
   /* The CA keys whose user certificates are accepted, and the client's
      address in text (the "source\-address" option is checked against it; a
      certificate with that option fails if it is NULL).  Neither is copied:
@@ -310,23 +306,23 @@ int \fBgf_auth_server_new\fP (gf_auth_server **out, const gf_auth_server_config 
 .br
 void \fBgf_auth_server_free\fP (gf_auth_server *a);
 .TP
-int \fBgf_auth_server_start\fP (gf_auth_server *a, uint64_t now_us, const uint8_t *session_id, size_t session_id_len, const uint8_t *host_key_blob, size_t host_key_len);
+int \fBgf_auth_server_start\fP (gf_auth_server *a, uint64_t now_ns, const uint8_t *session_id, size_t session_id_len, const uint8_t *host_key_blob, size_t host_key_len);
 Tell it the session identifier and our host key blob once the transport is established (gf_conn_info).  Starts the grace time.
 .TP
-int \fBgf_auth_server_input\fP (gf_auth_server *a, uint64_t now_us, const uint8_t *payload, size_t len);
+int \fBgf_auth_server_input\fP (gf_auth_server *a, uint64_t now_ns, const uint8_t *payload, size_t len);
 A message numbered 50 to 79 from the client.  Returns GF_OK, or an error after which the machine has asked for the connection to be ended.
 .TP
-int \fBgf_auth_server_accept\fP (gf_auth_server *a, uint64_t now_us);
+int \fBgf_auth_server_accept\fP (gf_auth_server *a, uint64_t now_ns);
 .br
-int \fBgf_auth_server_reject\fP (gf_auth_server *a, uint64_t now_us, int partial_success);
+int \fBgf_auth_server_reject\fP (gf_auth_server *a, uint64_t now_ns, int partial_success);
 .br
-int \fBgf_auth_server_pk_ok\fP (gf_auth_server *a, uint64_t now_us);
+int \fBgf_auth_server_pk_ok\fP (gf_auth_server *a, uint64_t now_ns);
 Answers.  Each is valid once, after a request.
 .TP
-int \fBgf_auth_server_kbdint_prompt\fP (gf_auth_server *a, uint64_t now_us, const char *name, const char *instruction, size_t nprompts, const char *const *prompts, const int *echo);
+int \fBgf_auth_server_kbdint_prompt\fP (gf_auth_server *a, uint64_t now_ns, const char *name, const char *instruction, size_t nprompts, const char *const *prompts, const int *echo);
 Ask the client NPROMPTS questions.  PROMPTS are NUL\-terminated UTF\-8; ECHO says which answers may be shown as typed.
 .TP
-int \fBgf_auth_server_banner\fP (gf_auth_server *a, uint64_t now_us, const char *text);
+int \fBgf_auth_server_banner\fP (gf_auth_server *a, uint64_t now_ns, const char *text);
 Send a banner (RFC 4252 section 5.4), UTF\-8 and without control characters.  Allowed before success.
 .TP
 int \fBgf_auth_server_force_command\fP (const gf_auth_server *a, gf_slice *cmd);
@@ -337,7 +333,7 @@ After the authenticated event: does the user's certificate permit PERMISSION, on
 .TP
 uint64_t \fBgf_auth_server_timeout\fP (const gf_auth_server *a);
 .br
-int \fBgf_auth_server_on_timeout\fP (gf_auth_server *a, uint64_t now_us);
+int \fBgf_auth_server_on_timeout\fP (gf_auth_server *a, uint64_t now_ns);
 .br
 int \fBgf_auth_server_is_done\fP (const gf_auth_server *a);
 .SS ""
@@ -350,17 +346,17 @@ void \fBgf_auth_client_free\fP (gf_auth_client *a);
 int \fBgf_auth_client_extension\fP (gf_auth_client *a, gf_slice name, gf_slice value);
 The server's extensions (RFC 8308), from the transport's extension event: "server\-sig\-algs" limits the RSA hash the client uses, and "publickey\-hostbound@openssh.com" switches to the host\-bound method. Others are ignored.  Call before start.
 .TP
-int \fBgf_auth_client_start\fP (gf_auth_client *a, uint64_t now_us, const uint8_t *session_id, size_t session_id_len, const uint8_t *host_key_blob, size_t host_key_len);
+int \fBgf_auth_client_start\fP (gf_auth_client *a, uint64_t now_ns, const uint8_t *session_id, size_t session_id_len, const uint8_t *host_key_blob, size_t host_key_len);
 Begin: the session identifier and the host key blob of the connection (gf_conn_info), and send the first request.  Call once the service request was accepted.
 .TP
-int \fBgf_auth_client_input\fP (gf_auth_client *a, uint64_t now_us, const uint8_t *payload, size_t len);
+int \fBgf_auth_client_input\fP (gf_auth_client *a, uint64_t now_ns, const uint8_t *payload, size_t len);
 .TP
-int \fBgf_auth_client_kbdint_respond\fP (gf_auth_client *a, uint64_t now_us, size_t n, const char *const *responses);
+int \fBgf_auth_client_kbdint_respond\fP (gf_auth_client *a, uint64_t now_ns, size_t n, const char *const *responses);
 Answer keyboard\-interactive prompts: one response per prompt.
 .TP
-int \fBgf_auth_client_sign_respond\fP (gf_auth_client *a, uint64_t now_us, const uint8_t *sig, size_t len);
+int \fBgf_auth_client_sign_respond\fP (gf_auth_client *a, uint64_t now_ns, const uint8_t *sig, size_t len);
 .br
-int \fBgf_auth_client_sign_fail\fP (gf_auth_client *a, uint64_t now_us);
+int \fBgf_auth_client_sign_fail\fP (gf_auth_client *a, uint64_t now_ns);
 Answer the sign event: the signature blob, or that there is none. GF_ERR_STATE if nothing was asked.  A signature that does not verify as KEY's for the data (or whose token was not touched) skips the key as a failure would.
 .TP
 int \fBgf_auth_client_is_done\fP (const gf_auth_client *a);

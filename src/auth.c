@@ -22,18 +22,22 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include <foxtrot/status.h>
 #include <foxtrot/crypto.h>
 #include <foxtrot/conn.h>
 #include <foxtrot/auth.h>
 #include <foxtrot/kex.h>
+#include "internal.h"
 
 #define GF_KEX_MAX_HASH_AUTH GF_KEX_MAX_HASH
 
 #define DEFAULT_MAX_FAILURES 6
-#define DEFAULT_GRACE_US (UINT64_C (120) * 1000000)
+#define DEFAULT_GRACE_NS (UINT64_C (120) * 1000000000)
+/* A time before September 2001 is no wall clock: most likely a count from
+   when the system started, by which an expired certificate would look
+   current.  No certificate is taken then.  */
+#define EARLIEST_WALL_TIME_NS (UINT64_C (1000000000) * 1000000000)
 #define MAX_SIGNED 36000
 
 static const struct
@@ -147,6 +151,7 @@ struct gf_auth_server
   gf_auth_server_events ev;
   unsigned methods;
   int started, done;
+  uint64_t now;
   uint64_t deadline;
   uint8_t sid[GF_KEX_MAX_HASH_AUTH];
   size_t sidlen;
@@ -215,7 +220,7 @@ gf_auth_server_free (gf_auth_server *a)
 }
 
 int
-gf_auth_server_start (gf_auth_server *a, uint64_t now_us,
+gf_auth_server_start (gf_auth_server *a, uint64_t now_ns,
                       const uint8_t *sid, size_t sidlen, const uint8_t *host,
                       size_t hostlen)
 {
@@ -231,8 +236,9 @@ gf_auth_server_start (gf_auth_server *a, uint64_t now_us,
   memcpy (a->sid, sid, sidlen);
   a->sidlen = sidlen;
   a->started = 1;
-  a->deadline = now_us + (a->cfg.grace_us ? a->cfg.grace_us
-                          : DEFAULT_GRACE_US);
+  a->now = now_ns;
+  a->deadline = gfi_deadline (now_ns, a->cfg.grace_ns ? a->cfg.grace_ns
+                              : DEFAULT_GRACE_NS);
   return GF_OK;
 }
 
@@ -296,17 +302,11 @@ srv_request_app (gf_auth_server *a, gf_auth_request *req)
     ? srv_die (a, GF_DISCONNECT_BY_APPLICATION, GF_ERR_HANDLER) : GF_OK;
 }
 
-/* The wall clock, for the validity of certificates: the application's, or
-   time(2).  */
+/* The time of the last call, in the seconds certificates are dated in.  */
 static uint64_t
 now_unix (const gf_auth_server *a)
 {
-  time_t t;
-
-  if (a->ev.unix_time)
-    return a->ev.unix_time (a->ev.user);
-  t = time (NULL);
-  return t < 0 ? 0 : (uint64_t) t;
+  return a->now / UINT64_C (1000000000);
 }
 
 /* Is KEY, a certificate, one this server takes for USER?  Everything but
@@ -325,7 +325,8 @@ srv_certificate (gf_auth_server *a, const gf_key *key, gf_auth_request *req)
   for (i = 0; i < a->cfg.ntrusted_user_cas; i++)
     if (gf_key_equal (ci.ca, a->cfg.trusted_user_cas[i]))
       trusted = 1;
-  if (!trusted || gf_cert_check (key, GF_CERT_USER, now, NULL) != GF_OK
+  if (!trusted || a->now < EARLIEST_WALL_TIME_NS
+      || gf_cert_check (key, GF_CERT_USER, now, NULL) != GF_OK
       || (!a->cfg.principals_by_application
           && !gf_cert_has_principal (key, (const char *) req->user.data,
                                      req->user.len, 0))
@@ -562,16 +563,16 @@ srv_handle_info_response (gf_auth_server *a, const uint8_t *p, size_t n)
 }
 
 int
-gf_auth_server_input (gf_auth_server *a, uint64_t now_us,
+gf_auth_server_input (gf_auth_server *a, uint64_t now_ns,
                       const uint8_t *payload, size_t len)
 {
-  (void) now_us;
   if (a == NULL || payload == NULL || len == 0)
     return GF_ERR_INVAL;
   if (!a->started)
     return GF_ERR_STATE;
   if (a->done)
     return GF_OK;		/* After the end, requests are ignored.  */
+  a->now = now_ns;
   switch (payload[0])
     {
     case GF_MSG_USERAUTH_REQUEST:
@@ -584,13 +585,13 @@ gf_auth_server_input (gf_auth_server *a, uint64_t now_us,
 }
 
 int
-gf_auth_server_accept (gf_auth_server *a, uint64_t now_us)
+gf_auth_server_accept (gf_auth_server *a, uint64_t now_ns)
 {
   uint8_t m = GF_MSG_USERAUTH_SUCCESS;
   gf_slice user;
   int r;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || a->done || a->pending != P_REQUEST || a->pending_probe)
     return GF_ERR_STATE;
   a->pending = P_NONE;
@@ -624,9 +625,9 @@ gf_auth_server_force_command (const gf_auth_server *a, gf_slice *cmd)
 }
 
 int
-gf_auth_server_reject (gf_auth_server *a, uint64_t now_us, int partial)
+gf_auth_server_reject (gf_auth_server *a, uint64_t now_ns, int partial)
 {
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || a->done || a->pending != P_REQUEST)
     return GF_ERR_STATE;
   if (partial)
@@ -638,7 +639,7 @@ gf_auth_server_reject (gf_auth_server *a, uint64_t now_us, int partial)
 }
 
 int
-gf_auth_server_pk_ok (gf_auth_server *a, uint64_t now_us)
+gf_auth_server_pk_ok (gf_auth_server *a, uint64_t now_ns)
 {
   uint8_t *buf;
   const char *alg;
@@ -646,7 +647,7 @@ gf_auth_server_pk_ok (gf_auth_server *a, uint64_t now_us)
   size_t cap;
   int r;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || a->done || a->pending != P_REQUEST || !a->pending_probe)
     return GF_ERR_STATE;
   alg = gf_sigalg_name (a->pk_alg);
@@ -665,7 +666,7 @@ gf_auth_server_pk_ok (gf_auth_server *a, uint64_t now_us)
 }
 
 int
-gf_auth_server_kbdint_prompt (gf_auth_server *a, uint64_t now_us,
+gf_auth_server_kbdint_prompt (gf_auth_server *a, uint64_t now_ns,
                               const char *name, const char *instruction,
                               size_t nprompts, const char *const *prompts,
                               const int *echo)
@@ -675,7 +676,7 @@ gf_auth_server_kbdint_prompt (gf_auth_server *a, uint64_t now_us,
   gf_writer w;
   int r;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || a->done || a->pending != P_REQUEST
       || a->pending_method != GF_AUTH_KBDINT || nprompts > GF_AUTH_MAX_PROMPTS
       || (nprompts && (prompts == NULL || echo == NULL)))
@@ -704,14 +705,14 @@ gf_auth_server_kbdint_prompt (gf_auth_server *a, uint64_t now_us,
 }
 
 int
-gf_auth_server_banner (gf_auth_server *a, uint64_t now_us, const char *text)
+gf_auth_server_banner (gf_auth_server *a, uint64_t now_ns, const char *text)
 {
   uint8_t *buf;
   size_t n, cap, i;
   gf_writer w;
   int r;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || text == NULL)
     return GF_ERR_INVAL;
   if (a->done)
@@ -743,9 +744,9 @@ gf_auth_server_timeout (const gf_auth_server *a)
 }
 
 int
-gf_auth_server_on_timeout (gf_auth_server *a, uint64_t now_us)
+gf_auth_server_on_timeout (gf_auth_server *a, uint64_t now_ns)
 {
-  if (a->started && !a->done && now_us >= a->deadline)
+  if (a->started && !a->done && now_ns >= a->deadline)
     return srv_die (a, GF_DISCONNECT_CONNECTION_LOST, GF_ERR_TIMEOUT);
   return GF_OK;
 }
@@ -1006,7 +1007,7 @@ cl_publickey (gf_auth_client *a, int sign)
 }
 
 int
-gf_auth_client_sign_respond (gf_auth_client *a, uint64_t now_us,
+gf_auth_client_sign_respond (gf_auth_client *a, uint64_t now_ns,
                              const uint8_t *sig, size_t len)
 {
   const gf_key *key;
@@ -1014,7 +1015,7 @@ gf_auth_client_sign_respond (gf_auth_client *a, uint64_t now_us,
   size_t dl;
   int r;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || sig == NULL || len > GF_SIG_MAX)
     return GF_ERR_INVAL;
   if (a->cur != A_PK_SIGNING || a->sign_data == NULL)
@@ -1032,9 +1033,9 @@ gf_auth_client_sign_respond (gf_auth_client *a, uint64_t now_us,
 }
 
 int
-gf_auth_client_sign_fail (gf_auth_client *a, uint64_t now_us)
+gf_auth_client_sign_fail (gf_auth_client *a, uint64_t now_ns)
 {
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL)
     return GF_ERR_INVAL;
   if (a->cur != A_PK_SIGNING)
@@ -1117,13 +1118,13 @@ cl_next (gf_auth_client *a)
 }
 
 int
-gf_auth_client_start (gf_auth_client *a, uint64_t now_us, const uint8_t *sid,
+gf_auth_client_start (gf_auth_client *a, uint64_t now_ns, const uint8_t *sid,
                       size_t sidlen, const uint8_t *host, size_t hostlen)
 {
   uint8_t buf[GF_AUTH_MAX_USER + 64];
   gf_writer w;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || sid == NULL || host == NULL || sidlen == 0
       || sidlen > sizeof a->sid)
     return GF_ERR_INVAL;
@@ -1174,13 +1175,13 @@ cl_info_request (gf_auth_client *a, const uint8_t *p, size_t n)
 }
 
 int
-gf_auth_client_input (gf_auth_client *a, uint64_t now_us,
+gf_auth_client_input (gf_auth_client *a, uint64_t now_ns,
                       const uint8_t *payload, size_t len)
 {
   gf_reader rd;
   int r;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || payload == NULL || len == 0)
     return GF_ERR_INVAL;
   if (!a->started)
@@ -1252,7 +1253,7 @@ gf_auth_client_input (gf_auth_client *a, uint64_t now_us,
 }
 
 int
-gf_auth_client_kbdint_respond (gf_auth_client *a, uint64_t now_us, size_t n,
+gf_auth_client_kbdint_respond (gf_auth_client *a, uint64_t now_ns, size_t n,
                                const char *const *responses)
 {
   uint8_t *buf;
@@ -1260,7 +1261,7 @@ gf_auth_client_kbdint_respond (gf_auth_client *a, uint64_t now_us, size_t n,
   gf_writer w;
   int r;
 
-  (void) now_us;
+  (void) now_ns;
   if (a == NULL || a->cur != A_KBD || n != a->kbd_prompts
       || (n && responses == NULL))
     return GF_ERR_STATE;
