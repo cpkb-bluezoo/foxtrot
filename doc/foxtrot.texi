@@ -677,8 +677,7 @@ accepts some chains GnuTLS refuses (a constraint on DNS names says nothing
 about an address or a common name) and refuses some GnuTLS accepts (names
 outside a permitted directory name or URI).  It refuses an
 anchor without basic constraints, SHA-3 signatures, and an OCSP responder
-whose key is weak.  It takes a CRL whatever its dates and applies it, where
-GnuTLS refuses to load one that is out of date by the system's clock.
+whose key is weak.
 GnuTLS may refuse a chain to one of two CAs that have the same name and no
 key identifiers.
 
@@ -718,7 +717,8 @@ and at least two labels after it, or an iPAddress.  The common name is not
 looked at.
 @item
 Revocation is by the CRLs in the store (their signatures are checked against
-the CAs) and by the OCSP responses that come with the chain.  Those are
+the CAs; their dates are not looked at, so an old list still revokes and
+keeping them current is the application's business) and by the OCSP responses that come with the chain.  Those are
 @dfn{stapled}, as RFC 6187 provides: the server puts them in its key blob, so
 the client does not have to ask a responder, and the library, which does no
 I/O, never does.  A server gets its responses by whatever means it has and

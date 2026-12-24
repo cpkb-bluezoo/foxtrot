@@ -149,6 +149,19 @@ own = make('host', lk, 'host', lk, ca=False)
 emit('own', der(own))
 emit('own_blob', blob([own]))
 
+# Revocation lists that list the end certificate and are out of date by any
+# clock that could run the test: one long expired and one from the future.
+def crl(signer, last, next_):
+    entry = (x509.RevokedCertificateBuilder().serial_number(leaf.serial_number)
+             .revocation_date(D(2011)).build())
+    return (x509.CertificateRevocationListBuilder().issuer_name(nm('Inter'))
+            .last_update(last).next_update(next_).add_revoked_certificate(entry)
+            .sign(signer, hashes.SHA256())).public_bytes(serialization.Encoding.DER)
+emit('inter', der(inter))
+emit('crl_expired', crl(ik, D(2011), D(2012)))
+emit('crl_future', crl(ik, D(2090), D(2099)))
+emit('crl_expired_forged', crl(lk, D(2011), D(2012)))
+
 # A delegated OCSP responder with a critical extension nobody knows.
 dk = ec_key()
 unknown = x509.UnrecognizedExtension(OID('1.3.6.1.4.1.99999.1'), b'\x05\x00')

@@ -102,7 +102,7 @@ int \fBgf_x509_trust_add_ca\fP (gf_x509_trust *t, const uint8_t *der, size_t len
 A CA certificate, DER.
 .TP
 int \fBgf_x509_trust_add_crl\fP (gf_x509_trust *t, const uint8_t *der, size_t len);
-A CRL, DER.  Its signature is checked against the CAs added so far, so add these after them; one by a CA that is not trusted is refused.
+A CRL, DER.  Its signature is checked against the CAs added so far, so add these after them; one by a CA that is not trusted is refused.  Its dates are not looked at: an old list still revokes what it names.
 .TP
 void \fBgf_x509_trust_require_ocsp\fP (gf_x509_trust *t, int require);
 With REQUIRE, a chain is good only if the end certificate comes with a good, fresh OCSP response from its issuer (default: it is not required, but one that is there is always checked).  A server that does not staple then fails the client; for a closed PKI whose servers all do.

@@ -88,7 +88,8 @@ void gf_x509_trust_free (gf_x509_trust *t);
 /* A CA certificate, DER.  */
 int gf_x509_trust_add_ca (gf_x509_trust *t, const uint8_t *der, size_t len);
 /* A CRL, DER.  Its signature is checked against the CAs added so far, so add
-   these after them; one by a CA that is not trusted is refused.  */
+   these after them; one by a CA that is not trusted is refused.  Its dates
+   are not looked at: an old list still revokes what it names.  */
 int gf_x509_trust_add_crl (gf_x509_trust *t, const uint8_t *der, size_t len);
 
 /* With REQUIRE, a chain is good only if the end certificate comes with a

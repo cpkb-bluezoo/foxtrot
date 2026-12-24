@@ -313,6 +313,24 @@ gfb_trust_add_ca (gfb_trust *t, const uint8_t *der, size_t len)
   return GF_OK;
 }
 
+/* Whether a CA added so far signed CRL and may.  GnuTLS also judges the
+   list's dates, by the system's clock and whatever it is told, and those
+   findings are set aside: a list left out unrevokes what it names.  Every
+   other fault has a bit of its own besides GNUTLS_CERT_INVALID.  */
+static int
+signed_crl (const gfb_trust *t, gnutls_x509_crl_t crl)
+{
+  const unsigned int dates = GNUTLS_CERT_REVOCATION_DATA_SUPERSEDED
+    | GNUTLS_CERT_REVOCATION_DATA_ISSUED_IN_FUTURE;
+  unsigned int status = 0;
+
+  if (gnutls_x509_crl_verify (crl, t->cas, (int) t->nca, 0, &status) < 0)
+    return 0;
+  if (status & dates)
+    status &= ~(dates | GNUTLS_CERT_INVALID);
+  return status == 0;
+}
+
 int
 gfb_trust_add_crl (gfb_trust *t, const uint8_t *der, size_t len)
 {
@@ -328,9 +346,9 @@ gfb_trust_add_crl (gfb_trust *t, const uint8_t *der, size_t len)
       gnutls_x509_crl_deinit (crl);
       return GF_ERR_ENCODING;
     }
-  /* The list takes the CRL on success, after checking who signed it.  */
-  if (gnutls_x509_trust_list_add_crls (t->list, &crl, 1,
-                                       GNUTLS_TL_VERIFY_CRL, 0) != 1)
+  /* The list takes the CRL on success.  */
+  if (!signed_crl (t, crl)
+      || gnutls_x509_trust_list_add_crls (t->list, &crl, 1, 0, 0) != 1)
     {
       gnutls_x509_crl_deinit (crl);
       return GF_ERR_HOSTKEY;

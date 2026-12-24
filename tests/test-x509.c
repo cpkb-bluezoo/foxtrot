@@ -788,6 +788,34 @@ test_backends_agree (void)
   gf_x509_trust_free (ot);
 }
 
+/* What a revocation list says stays said, whatever its dates: the library
+   reads no clock, and dropping an old list would unrevoke what it names.  */
+static void
+test_crl_dates (void)
+{
+  const char *cas[] = { vec_xs_root, vec_xs_inter };
+  const char *lists[] = { vec_xs_crl_expired, vec_xs_crl_future };
+  static uint8_t d[BLOBMAX];
+  gf_x509_trust *t;
+  size_t i;
+
+  for (i = 0; i < 2; i++)
+    {
+      t = trust_with (cas, 2);
+      GOOD (t, vec_xs_plain, GF_X509_SERVER, NULL, NOW);
+      CHECK_EQ (gf_x509_trust_add_crl (t, d, unhex (lists[i], d, sizeof d)),
+                GF_OK);
+      BAD (t, vec_xs_plain, GF_X509_SERVER, NULL, NOW, "revoked");
+      gf_x509_trust_free (t);
+    }
+  /* Its signature is still checked.  */
+  t = trust_with (cas, 2);
+  CHECK_EQ (gf_x509_trust_add_crl (t, d, unhex (vec_xs_crl_expired_forged, d,
+                                                sizeof d)), GF_ERR_HOSTKEY);
+  GOOD (t, vec_xs_plain, GF_X509_SERVER, NULL, NOW);
+  gf_x509_trust_free (t);
+}
+
 int
 main (void)
 {
@@ -800,6 +828,7 @@ main (void)
   test_ocsp ();
   test_names ();
   test_backends_agree ();
+  test_crl_dates ();
   TST_DONE ();
 }
 
