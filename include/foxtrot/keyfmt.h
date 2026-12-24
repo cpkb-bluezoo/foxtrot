@@ -99,7 +99,8 @@ int gf_key_to_pem_public (const gf_key *key, char *out, size_t cap,
 
    A .ppk file of format 3, unencrypted or under AES-256-CBC with a key made
    by Argon2 (all three variants) of at most 512 MiB, 1000 passes and 16
-   lanes, with the MAC checked.  If COMMENT is not NULL it receives the
+   lanes, with the MAC checked.  (A build with AWS-LC, which has no Argon2,
+   answers GF_ERR_UNSUPPORTED for an encrypted one.)  If COMMENT is not NULL it receives the
    file's comment as for RFC 4716.  */
 int gf_key_from_ppk (gf_key **out, const char *text, size_t len,
                      const char *passphrase, char *comment, size_t cap);

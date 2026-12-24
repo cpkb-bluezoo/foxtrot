@@ -115,7 +115,7 @@ agent: framing, the list of identities, signing requests and replies, and
 session-bind.  The socket is the application's.
 .TP
 .BR foxtrot_policy (3), " foxtrot_crypto" (3), " foxtrot_wire" (3), " foxtrot_status" (3)
-The algorithm policy, the cryptographic primitives (all from libgcrypt), the
+The algorithm policy, the cryptographic primitives (from libgcrypt or AWS-LC), the
 wire encoding, and the status codes.
 .SH ERRORS
 Functions that can fail return a status:
@@ -179,7 +179,9 @@ hashes in revocation lists.
 .PP
 The library needs libgcrypt 1.12.4 or later (earlier versions can be made to
 abort the process by a peer's Ed25519 key), checked when it is built and at
-run time.
+run time, or AWS-LC.
+Built with AWS-LC it has no sntrup761x25519\-sha512 and does not read
+encrypted PuTTY key files.
 GnuTLS is optional, for X.509 keys.
 The complete statement is the chapter
 .I Security policy

@@ -41,8 +41,10 @@ struct kex_entry
    method.  */
 static const struct kex_entry kexes[] = {
   { GF_KEX_MLKEM768X25519_SHA256,   "mlkem768x25519-sha256" },
+#ifdef HAVE_SNTRUP761
   { GF_KEX_SNTRUP761X25519_SHA512,
     "sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com" },
+#endif
   { GF_KEX_MLKEM768NISTP256_SHA256, "mlkem768nistp256-sha256" },
   { GF_KEX_MLKEM1024NISTP384_SHA384, "mlkem1024nistp384-sha384" },
   { GF_KEX_CURVE25519_SHA256,       "curve25519-sha256" },
@@ -52,7 +54,9 @@ static const struct kex_entry kexes[] = {
 
 static const enum gf_kex default_kex[] = {
   GF_KEX_MLKEM768X25519_SHA256,
+#ifdef HAVE_SNTRUP761
   GF_KEX_SNTRUP761X25519_SHA512,
+#endif
   GF_KEX_MLKEM768NISTP256_SHA256,
   GF_KEX_MLKEM1024NISTP384_SHA384,
   GF_KEX_CURVE25519_SHA256,

@@ -278,6 +278,7 @@ test_encrypted (void)
       size_t n = strlen (e->text);
       char comment[64];
 
+#ifdef HAVE_ARGON2
       CHECK_EQ (gf_key_from_ppk (&k, e->text, n, VEC_PASS, comment, sizeof comment), GF_OK);
       check_private (k, want, e->what);
       CHECK (strcmp (comment, "test comment") == 0);
@@ -285,6 +286,12 @@ test_encrypted (void)
       k = NULL;
       CHECK_EQ (gf_key_from_ppk (&k, e->text, n, "wrong horse", NULL, 0), GF_ERR_PASSPHRASE);
       CHECK (k == NULL);
+#else
+      /* An encrypted .ppk file needs Argon2.  */
+      CHECK_EQ (gf_key_from_ppk (&k, e->text, n, VEC_PASS, comment, sizeof comment),
+                GF_ERR_UNSUPPORTED);
+      CHECK (k == NULL);
+#endif
       CHECK_EQ (gf_key_from_ppk (&k, e->text, n, NULL, NULL, 0), GF_ERR_PASSPHRASE);
       gf_key_free (want);
     }
@@ -1457,7 +1464,11 @@ ppk_variants (void)
             if (i == 0)
               continue;
             rc = gf_key_from_ppk (&k, text, strlen (text), VEC_PASS, NULL, 0);
+#ifdef HAVE_ARGON2
             CHECK_EQ (rc, GF_ERR_PASSPHRASE);
+#else
+            CHECK_EQ (rc, GF_ERR_UNSUPPORTED);
+#endif
           }
         else
           {
@@ -1515,6 +1526,9 @@ int
 main (void)
 {
   CHECK_EQ (gf_crypto_start (GF_CRYPTO_DEFAULT), GF_OK);
+  /* For the calls of our own.  */
+  gcry_check_version (NULL);
+  gcry_control (GCRYCTL_INITIALIZATION_FINISHED, 0);
   test_read ();
   test_write ();
   test_encrypted ();

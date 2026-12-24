@@ -132,8 +132,12 @@ client ()
   "$CLIENT" "$port" "$@" > "$dir/client.out" 2>&1
 }
 
+# Not every crypto library has sntrup761.
+sntrup=sntrup761x25519-sha512@openssh.com
+test "${have_sntrup761-yes}" = yes || sntrup=
+
 # Key exchange methods OpenSSH 9.6 has in common with the policy.
-for kex in curve25519-sha256 sntrup761x25519-sha512@openssh.com \
+for kex in curve25519-sha256 $sntrup \
            ecdh-sha2-nistp256 ecdh-sha2-nistp384; do
   client --no-auth --kex $kex || { fail "client kex $kex"; cat "$dir/client.out"; }
   grep -q "^KEX .* chacha20" "$dir/client.out" || fail "client kex $kex: not negotiated"
@@ -1046,7 +1050,7 @@ for c in chacha20-poly1305@openssh.com aes128-gcm@openssh.com aes256-gcm@openssh
   grep -q "^KEX .* $c " "$dir/server.out" || fail "server cipher $c: not negotiated"
   grep -q '^AUTH OK' "$dir/server.out" || fail "ssh cipher $c"
 done
-for k in curve25519-sha256 sntrup761x25519-sha512@openssh.com ecdh-sha2-nistp256 ecdh-sha2-nistp384; do
+for k in curve25519-sha256 $sntrup ecdh-sha2-nistp256 ecdh-sha2-nistp384; do
   run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes \
     -i "$dir/uk_ed25519" -o KexAlgorithms=$k
   grep -q '^AUTH OK' "$dir/server.out" || { fail "ssh kex $k"; cat "$dir/ssh.out"; }

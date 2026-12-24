@@ -25,7 +25,7 @@ in by the caller.  Anything that needs the outside world belongs in
 integration/ or in the application.
 
 The library keeps no writable static data: state belongs to objects the
-caller owns, or to libgcrypt.  Nothing starts libgcrypt but
+caller owns, or to the crypto library.  Nothing starts libgcrypt but
 gf_crypto_start.  A new function that needs it, and makes what it works on
 from bytes alone, begins with GFI_NEED_CRYPTO.
 
@@ -70,9 +70,11 @@ Cryptography
 ------------
 
 Never implement a primitive.  All cryptography and X.509 come through
-src/backend.h, which src/be_gcrypt.c implements with libgcrypt and
-src/be_gnutls.c with GnuTLS: no other file of the library includes their
-headers.  A backend deals in bytes and opaque objects; SSH formats and
+src/backend.h, which src/be_gcrypt.c implements with libgcrypt,
+src/be_awslc.c with AWS-LC and src/be_gnutls.c (X.509) with GnuTLS: no
+other file of the library includes their headers.  A change to the crypto
+backends is checked with --with-crypto=awslc too, against mainline and the
+FIPS branch.  A backend deals in bytes and opaque objects; SSH formats and
 policy, the rules for a certificate chain among them, stay outside it.
 libgcrypt's
 ECDH does not validate the peer's point: use gfb_ec_point_ok first.  Wipe

@@ -32,8 +32,10 @@
 static const enum gf_kex all[] = {
   GF_KEX_CURVE25519_SHA256, GF_KEX_MLKEM768X25519_SHA256,
   GF_KEX_MLKEM768NISTP256_SHA256, GF_KEX_MLKEM1024NISTP384_SHA384,
-  GF_KEX_SNTRUP761X25519_SHA512, GF_KEX_ECDH_NISTP256_SHA256,
-  GF_KEX_ECDH_NISTP384_SHA384
+#ifdef HAVE_SNTRUP761
+  GF_KEX_SNTRUP761X25519_SHA512,
+#endif
+  GF_KEX_ECDH_NISTP256_SHA256, GF_KEX_ECDH_NISTP384_SHA384
 };
 
 static gf_slice
@@ -197,9 +199,11 @@ test_hybrid_composition (void)
     { GF_KEX_MLKEM768X25519_SHA256, GCRY_KEM_MLKEM768, GCRY_KEM_RAW_X25519,
       GCRY_KEM_MLKEM768_PUBKEY_LEN, GCRY_KEM_MLKEM768_SECKEY_LEN,
       GCRY_KEM_MLKEM768_CIPHER_LEN, 32, 32, 32, 32, GF_HASH_SHA256 },
+#ifdef HAVE_SNTRUP761
     { GF_KEX_SNTRUP761X25519_SHA512, GCRY_KEM_SNTRUP761, GCRY_KEM_RAW_X25519,
       GCRY_KEM_SNTRUP761_PUBKEY_LEN, GCRY_KEM_SNTRUP761_SECKEY_LEN,
       GCRY_KEM_SNTRUP761_CIPHER_LEN, 32, 32, 32, 32, GF_HASH_SHA512 },
+#endif
     { GF_KEX_MLKEM768NISTP256_SHA256, GCRY_KEM_MLKEM768, GCRY_KEM_RAW_P256R1,
       GCRY_KEM_MLKEM768_PUBKEY_LEN, GCRY_KEM_MLKEM768_SECKEY_LEN,
       GCRY_KEM_MLKEM768_CIPHER_LEN, 65, 32, 65, 32, GF_HASH_SHA256 },
@@ -247,6 +251,27 @@ test_hybrid_composition (void)
       CHECK (memcmp (k.data, want, k.len) == 0);
     }
 }
+
+#ifndef HAVE_SNTRUP761
+/* A method the crypto library lacks is refused at both ends.  */
+static void
+test_unavailable (void)
+{
+  static uint8_t init[GF_KEX_MAX_INIT], reply[GF_KEX_MAX_REPLY];
+  gf_kex_client *c = NULL;
+  gf_kex_secret k;
+  size_t n, rl;
+
+  CHECK_EQ (gf_kex_client_start (&c, GF_KEX_SNTRUP761X25519_SHA512, init,
+                                 sizeof init, &n), GF_ERR_UNSUPPORTED);
+  CHECK (c == NULL);
+  memset (init, 9, sizeof init);
+  CHECK_EQ (gf_kex_server_respond (GF_KEX_SNTRUP761X25519_SHA512, init,
+                                   gf_kex_init_len (GF_KEX_SNTRUP761X25519_SHA512),
+                                   reply, sizeof reply, &rl, &k),
+            GF_ERR_UNSUPPORTED);
+}
+#endif
 
 static void
 kat (enum gf_kex kex, const char *tag_k, const char *tag_h, const char *tag_sid,
@@ -325,6 +350,13 @@ int
 main (void)
 {
   gf_crypto_start (GF_CRYPTO_DEFAULT);
+  /* For the calls of our own: the library starts libgcrypt only where it is
+     its backend.  */
+  gcry_check_version (NULL);
+  gcry_control (GCRYCTL_INITIALIZATION_FINISHED, 0);
+#ifndef HAVE_SNTRUP761
+  test_unavailable ();
+#endif
   test_sizes ();
   test_kat ();
   test_agreement ();

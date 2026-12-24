@@ -25,11 +25,11 @@ void \fBgf_hash_free\fP (gf_hash_ctx *h);
 .PP
 Thin cryptographic layer.
 .PP
-Every primitive (hash, random, ChaCha20, AES, Poly1305, GCM, X25519, ECDH, ML\-KEM, sntrup761, EdDSA, ECDSA, RSA) is delegated to libgcrypt. This module holds only the helpers the rest of the library needs around them: initialization, random bytes, constant\-time comparison, secret wiping and incremental hashing.  SSH\-specific constructions live in packet.h (the binary packet protocol), kex.h (key exchange and key derivation) and key.h (host and user keys).
+Every primitive (hash, random, ChaCha20, AES, Poly1305, GCM, X25519, ECDH, ML\-KEM, sntrup761, EdDSA, ECDSA, RSA) is delegated to the crypto library the build was configured with, libgcrypt or AWS\-LC.  AWS\-LC has no sntrup761. This module holds only the helpers the rest of the library needs around them: initialization, random bytes, constant\-time comparison, secret wiping and incremental hashing.  SSH\-specific constructions live in packet.h (the binary packet protocol), kex.h (key exchange and key derivation) and key.h (host and user keys).
 .PP
 There is deliberately no MD5 and no SHA\-1 here, and no HMAC: SSH integrity comes from AEAD ciphers only.
 .PP
-All functions return a gf_status.  Call gf_crypto_start once, before creating threads, or initialize libgcrypt yourself: nothing else in the library starts it, so no two threads can race to.
+All functions return a gf_status.  Call gf_crypto_start once, before creating threads, or initialize libgcrypt yourself: nothing else in the library starts it, so no two threads can race to.  AWS\-LC needs no starting.
 .SH "TYPES AND CONSTANTS"
 .PP
 .nf
@@ -60,7 +60,7 @@ An incremental hash, for the exchange hash and key derivation (RFC 4253 sections
 .SH FUNCTIONS
 .TP
 int \fBgf_crypto_start\fP (enum gf_crypto_profile profile);
-Start the crypto library under PROFILE, or find it started.  This is the one call that is not safe to make from two threads at once, and it is made once, before any other call that needs cryptography: until it, or the application's own initialization of libgcrypt, has happened, every one of them returns GF_ERR_NOT_STARTED and starts nothing.  Later calls do nothing and may come from any thread.
+Start the crypto library under PROFILE, or find it started.  This is the one call that is not safe to make from two threads at once, and it is made once, before any other call that needs cryptography: with libgcrypt, until it or the application's own initialization of libgcrypt has happened, every one of them returns GF_ERR_NOT_STARTED and starts nothing.  Later calls do nothing and may come from any thread.
 .PP
 An application that wants to set libgcrypt up differently initializes it itself, and then needs no call to this at all.  The version of libgcrypt is checked either way.
 .PP

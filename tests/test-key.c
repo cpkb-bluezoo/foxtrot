@@ -265,6 +265,15 @@ test_generate (void)
             GF_ERR_UNSUPPORTED);
   CHECK_EQ (gf_key_generate (&(gf_key *) { NULL }, GF_KEY_RSA, 20000),
             GF_ERR_UNSUPPORTED);
+  /* A size the crypto library does not make exactly is rounded up, never
+     down.  */
+  {
+    gf_key *odd = NULL;
+
+    CHECK_EQ (gf_key_generate (&odd, GF_KEY_RSA, 2100), GF_OK);
+    CHECK (gf_key_bits (odd) >= 2100);
+    gf_key_free (odd);
+  }
 }
 
 static size_t

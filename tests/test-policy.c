@@ -143,11 +143,18 @@ test_names_are_exact (void)
   CHECK_EQ (gf_cipher_from_name ("chacha20-poly1305@openssh.com\0x", 31), 0);
   CHECK_EQ (gf_sigalg_from_name ("ssh-ed25519\0", 12), 0);
   CHECK_EQ (gf_kex_from_name ("curve25519-sha256\0", 18), 0);
+#ifdef HAVE_SNTRUP761
   /* The OpenSSH name of the sntrup hybrid is the same method.  */
   CHECK_EQ (gf_kex_from_name ("sntrup761x25519-sha512", 22),
             GF_KEX_SNTRUP761X25519_SHA512);
   CHECK_EQ (gf_kex_from_name ("sntrup761x25519-sha512@openssh.com", 34),
             GF_KEX_SNTRUP761X25519_SHA512);
+#else
+  /* A method the crypto library lacks has no name to offer or accept.  */
+  CHECK_EQ (gf_kex_from_name ("sntrup761x25519-sha512", 22), 0);
+  CHECK_EQ (gf_kex_from_name ("sntrup761x25519-sha512@openssh.com", 34), 0);
+  CHECK (gf_kex_names (GF_KEX_SNTRUP761X25519_SHA512) == NULL);
+#endif
   CHECK (!gf_sigalg_matches_key_type (GF_SIG_RSA_SHA2_256, "rsa-sha2-256", 12));
   CHECK (gf_sigalg_matches_key_type (GF_SIG_RSA_SHA2_256, "ssh-rsa", 7));
   CHECK (gf_sigalg_matches_key_type (GF_SIG_RSA_SHA2_512, "ssh-rsa", 7));

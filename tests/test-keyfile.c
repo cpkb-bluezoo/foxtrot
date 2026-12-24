@@ -534,6 +534,9 @@ int
 main (void)
 {
   gf_crypto_start (GF_CRYPTO_DEFAULT);
+  /* For our KDF.  */
+  gcry_check_version (NULL);
+  gcry_control (GCRYCTL_INITIALIZATION_FINISHED, 0);
   test_read ();
   test_tamper_gcm ();
   test_refused_files ();

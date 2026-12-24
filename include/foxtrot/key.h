@@ -20,8 +20,8 @@
    signatures, and the unencrypted OpenSSH private key file format.
 
    Key types are Ed25519, ECDSA over NIST P-256 and P-384, and RSA of at
-   least GF_MIN_RSA_BITS bits.  Everything is libgcrypt's; no X.509 is
-   involved (RFC 6187 keys, if they come, will sit behind the same
+   least GF_MIN_RSA_BITS bits.  Everything is the crypto library's; no X.509
+   is involved (RFC 6187 keys, if they come, will sit behind the same
    interface with the GnuTLS backend).
 
    What is refused, and where:
@@ -64,7 +64,7 @@ enum gf_keytype
 typedef struct gf_key gf_key;
 
 /* Generate a key.  BITS is used for RSA only (at least GF_MIN_RSA_BITS,
-   default 3072 if 0).  */
+   default 3072 if 0); the crypto library may round it up.  */
 int gf_key_generate (gf_key **out, enum gf_keytype type, unsigned bits);
 
 /* Parse a public key blob.  The result has no private part.  */

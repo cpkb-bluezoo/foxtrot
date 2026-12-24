@@ -21,7 +21,16 @@ AM_CPPFLAGS = -I$(top_srcdir)/include
 AM_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS)
 LDADD = $(top_builddir)/src/libfoxtrot.la
 
-UNIT_TESTS = test-wire test-packet test-ident test-key test-kex test-kexinit test-policy test-conn test-conn-attack test-auth test-chan test-sftp test-session test-cert test-knownhosts test-sk test-keyfile test-x509 test-authkeys test-krl test-certsign test-keyfmt test-agent test-start
+UNIT_TESTS = test-wire test-packet test-ident test-key test-kexinit test-policy test-conn test-conn-attack test-auth test-chan test-sftp test-session test-cert test-knownhosts test-sk test-x509 test-authkeys test-krl test-certsign test-agent
+
+# These also call libgcrypt, to check the library from outside, so they need
+# it whatever the backend.  test-start is about libgcrypt's own start.
+if HAVE_LIBGCRYPT
+UNIT_TESTS += test-kex test-keyfile test-keyfmt
+endif
+if CRYPTO_GCRYPT
+UNIT_TESTS += test-start
+endif
 
 TESTS = $(UNIT_TESTS)
 check_PROGRAMS = $(UNIT_TESTS)

@@ -24,7 +24,7 @@ includedir=@includedir@
 Name: foxtrot
 Description: SSH transport, authentication, connection and SFTP engine
 Version: @VERSION@
-Requires.private: libgcrypt @GNUTLS_PC_REQUIRES@
+Requires.private: @CRYPTO_PC_REQUIRES@ @GNUTLS_PC_REQUIRES@
 Libs: -L${libdir} -lfoxtrot
 Libs.private: @LTLIBINTL@
 Cflags: -I${includedir}

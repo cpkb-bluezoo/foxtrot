@@ -109,8 +109,13 @@ test_make_and_parse (void)
 
   CHECK_EQ (gf_kexinit_parse (buf, n, &k), GF_OK);
   CHECK (gf_namelist_contains (k.kex, "mlkem768x25519-sha256"));
+#ifdef HAVE_SNTRUP761
   CHECK (gf_namelist_contains (k.kex, "sntrup761x25519-sha512"));
   CHECK (gf_namelist_contains (k.kex, "sntrup761x25519-sha512@openssh.com"));
+#else
+  CHECK (!gf_namelist_contains (k.kex, "sntrup761x25519-sha512"));
+  CHECK (!gf_namelist_contains (k.kex, "sntrup761x25519-sha512@openssh.com"));
+#endif
   CHECK (gf_namelist_contains (k.kex, "curve25519-sha256"));
   CHECK (gf_namelist_contains (k.kex, "kex-strict-c-v00@openssh.com"));
   CHECK (gf_namelist_contains (k.kex, "ext-info-c"));
@@ -215,7 +220,11 @@ test_negotiate_openssh (void)
   CHECK_EQ (gf_kexinit_parse (cb, cn, &c), GF_OK);
   CHECK_EQ (gf_kexinit_parse (sb, sn, &s), GF_OK);
   CHECK_EQ (gf_kexinit_negotiate (&c, &s, 1, &a), GF_OK);
+#ifdef HAVE_SNTRUP761
   CHECK_EQ (a.kex, GF_KEX_SNTRUP761X25519_SHA512);
+#else
+  CHECK_EQ (a.kex, GF_KEX_CURVE25519_SHA256);	/* Its next.  */
+#endif
   CHECK_EQ (a.hostkey, GF_SIG_ED25519);
   CHECK_EQ (a.c2s, GF_CIPHER_CHACHA20_POLY1305);
   CHECK (a.ext_info);

@@ -19,7 +19,9 @@
 /* Thin cryptographic layer.
 
    Every primitive (hash, random, ChaCha20, AES, Poly1305, GCM, X25519,
-   ECDH, ML-KEM, sntrup761, EdDSA, ECDSA, RSA) is delegated to libgcrypt.
+   ECDH, ML-KEM, sntrup761, EdDSA, ECDSA, RSA) is delegated to the crypto
+   library the build was configured with, libgcrypt or AWS-LC.  AWS-LC has
+   no sntrup761.
    This module holds only the helpers the rest of the library needs around
    them: initialization, random bytes, constant-time comparison, secret
    wiping and incremental hashing.  SSH-specific constructions live in
@@ -31,7 +33,8 @@
 
    All functions return a gf_status.  Call gf_crypto_start once, before
    creating threads, or initialize libgcrypt yourself: nothing else in the
-   library starts it, so no two threads can race to.  */
+   library starts it, so no two threads can race to.  AWS-LC needs no
+   starting.  */
 
 #ifndef FOXTROT_CRYPTO_H
 #define FOXTROT_CRYPTO_H
@@ -52,9 +55,9 @@ enum gf_crypto_profile
 
 /* Start the crypto library under PROFILE, or find it started.  This is the
    one call that is not safe to make from two threads at once, and it is made
-   once, before any other call that needs cryptography: until it, or the
-   application's own initialization of libgcrypt, has happened, every one of
-   them returns GF_ERR_NOT_STARTED and starts nothing.  Later calls do
+   once, before any other call that needs cryptography: with libgcrypt, until
+   it or the application's own initialization of libgcrypt has happened,
+   every one of them returns GF_ERR_NOT_STARTED and starts nothing.  Later calls do
    nothing and may come from any thread.
 
    An application that wants to set libgcrypt up differently initializes it

@@ -57,7 +57,7 @@ int \fBgf_key_to_pem_public\fP (const gf_key *key, char *out, size_t cap, size_t
 The "PUBLIC KEY" block (SPKI) for KEY, as openssl pkey \-pubout writes it. OUT is NUL\-terminated; *LEN receives its length without the NUL.
 .SS "PuTTY"
 .PP
-A .ppk file of format 3, unencrypted or under AES\-256\-CBC with a key made by Argon2 (all three variants) of at most 512 MiB, 1000 passes and 16 lanes, with the MAC checked.  If COMMENT is not NULL it receives the file's comment as for RFC 4716.
+A .ppk file of format 3, unencrypted or under AES\-256\-CBC with a key made by Argon2 (all three variants) of at most 512 MiB, 1000 passes and 16 lanes, with the MAC checked.  (A build with AWS\-LC, which has no Argon2, answers GF_ERR_UNSUPPORTED for an encrypted one.)  If COMMENT is not NULL it receives the file's comment as for RFC 4716.
 .TP
 int \fBgf_key_from_ppk\fP (gf_key **out, const char *text, size_t len, const char *passphrase, char *comment, size_t cap);
 .SS "Picture"

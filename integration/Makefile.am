@@ -51,4 +51,5 @@ EXTRA_DIST = interop-openssh.sh interop-keyfiles.sh interop-certsign.sh \
   interop-common.sh translation.sh
 
 ## The test scripts find the programs next to them.
-TESTS_ENVIRONMENT = srcdir=$(srcdir) builddir=$(builddir)
+TESTS_ENVIRONMENT = srcdir=$(srcdir) builddir=$(builddir) \
+  have_sntrup761=$(HAVE_SNTRUP761)

@@ -25,7 +25,6 @@ libfoxtrot_la_SOURCES = \
   authkeys.c \
   backend.h \
   base64.c \
-  be_gcrypt.c \
   cert.c \
   chan.c \
   conn.c \
@@ -48,14 +47,20 @@ libfoxtrot_la_SOURCES = \
   wire.c \
   x509.c
 
+if CRYPTO_GCRYPT
+libfoxtrot_la_SOURCES += be_gcrypt.c
+endif
+if CRYPTO_AWSLC
+libfoxtrot_la_SOURCES += be_awslc.c
+endif
 if HAVE_GNUTLS
 libfoxtrot_la_SOURCES += be_gnutls.c
 endif
 
 libfoxtrot_la_CPPFLAGS = -I$(top_srcdir)/include \
   -DLOCALEDIR=\"$(localedir)\"
-libfoxtrot_la_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS) $(LIBGCRYPT_CFLAGS) $(GNUTLS_CFLAGS)
-libfoxtrot_la_LIBADD = $(LIBGCRYPT_LIBS) $(GNUTLS_LIBS) $(LTLIBINTL)
+libfoxtrot_la_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS) $(CRYPTO_CFLAGS) $(GNUTLS_CFLAGS)
+libfoxtrot_la_LIBADD = $(CRYPTO_LIBS) $(GNUTLS_LIBS) $(LTLIBINTL)
 libfoxtrot_la_LDFLAGS = -version-info $(LIBFOXTROT_LTVERSION) \
   -export-symbols-regex '^gf_'
 

@@ -33,10 +33,15 @@ AM_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS)
 LDADD = $(top_builddir)/src/libfoxtrot.la
 
 FUZZ_TARGETS = fuzz-wire fuzz-ident fuzz-packet fuzz-kexinit fuzz-key \
-  fuzz-keytext fuzz-keyfile fuzz-knownhosts fuzz-x509 fuzz-auth \
+  fuzz-keytext fuzz-knownhosts fuzz-x509 fuzz-auth \
   fuzz-chans fuzz-sftp fuzz-conn fuzz-authkeys fuzz-krl fuzz-certsign fuzz-keyfmt fuzz-agent
 
 ## check-driver is not a target: check-driver.sh runs it to check driver.c.
+# Its KDF is libgcrypt's.
+if HAVE_LIBGCRYPT
+FUZZ_TARGETS += fuzz-keyfile
+endif
+
 check_PROGRAMS = $(FUZZ_TARGETS) check-driver
 TESTS = $(FUZZ_TARGETS) check-driver.sh
 LOG_COMPILER = $(SHELL) $(srcdir)/run-corpus.sh

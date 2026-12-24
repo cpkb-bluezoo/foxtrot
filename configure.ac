@@ -67,19 +67,75 @@ AM_GNU_GETTEXT_VERSION([0.21])
 
 PKG_PROG_PKG_CONFIG
 
-dnl Crypto floor.  All primitives come from libgcrypt; we never
-dnl implement a cipher, hash, KEM or signature scheme ourselves.  1.12.0 is
-dnl the first release whose ML-KEM is the final FIPS 203 (the hybrid key
-dnl exchange mlkem768x25519-sha256 does not interoperate with the draft
-dnl in 1.11); but 1.12.4 is the floor, because earlier versions abort the
-dnl process in gcry_pk_verify on some Ed25519 public keys a peer can send
-dnl (fixed in 1.12.3), and do not check the peer's point in ECDH (1.12.4).
-dnl src/crypto.c checks the same at run time.
+dnl The crypto backend.  We never implement a cipher, hash, KEM or signature
+dnl scheme ourselves: everything asked of a crypto library is named in
+dnl src/backend.h, and one file implements that for one library.
+AC_ARG_WITH([crypto],
+  [AS_HELP_STRING([--with-crypto=LIB],
+     [crypto library: gcrypt or awslc @<:@default=gcrypt@:>@])],
+  [], [with_crypto=gcrypt])
+
+dnl libgcrypt's floor.  1.12.0 is the first release whose ML-KEM is the final
+dnl FIPS 203 (the hybrid key exchange mlkem768x25519-sha256 does not
+dnl interoperate with the draft in 1.11); but 1.12.4 is the floor, because
+dnl earlier versions abort the process in gcry_pk_verify on some Ed25519
+dnl public keys a peer can send (fixed in 1.12.3), and do not check the
+dnl peer's point in ECDH (1.12.4).  src/be_gcrypt.c checks the same at run
+dnl time.  With another backend libgcrypt is still looked for: some tests use
+dnl it as a second implementation to check the library against.
 PKG_CHECK_MODULES([LIBGCRYPT], [libgcrypt >= 1.12.4],
-  [], [AC_MSG_ERROR([libgcrypt >= 1.12.4 is required])])
+  [have_libgcrypt=yes], [have_libgcrypt=no])
+
+AS_CASE([$with_crypto],
+  [gcrypt],
+    [AS_IF([test "x$have_libgcrypt" != xyes],
+       [AC_MSG_ERROR([libgcrypt >= 1.12.4 is required])])
+     AC_DEFINE([HAVE_SNTRUP761], [1],
+       [Define if the crypto library has sntrup761])
+     AC_DEFINE([HAVE_ARGON2], [1],
+       [Define if the crypto library has Argon2])
+     CRYPTO_CFLAGS=$LIBGCRYPT_CFLAGS
+     CRYPTO_LIBS=$LIBGCRYPT_LIBS
+     CRYPTO_PC_REQUIRES=libgcrypt],
+  [awslc],
+    [dnl Its pkg-config file is called libcrypto, as OpenSSL's is, so
+     dnl PKG_CONFIG_PATH has to name AWS-LC's first.  The declarations
+     dnl checked are ones OpenSSL does not have, so that it is never taken
+     dnl for it.
+     PKG_CHECK_MODULES([AWSLC], [libcrypto], [],
+       [AC_MSG_ERROR([AWS-LC not found (its libcrypto.pc must be on PKG_CONFIG_PATH)])])
+     gf_save_CPPFLAGS=$CPPFLAGS
+     CPPFLAGS="$CPPFLAGS $AWSLC_CFLAGS"
+     AC_CHECK_DECLS([AWSLC_API_VERSION, NID_MLKEM768,
+                     EVP_PKEY_CTX_kem_set_params,
+                     RSA_new_private_key_large_e],
+       [], [AC_MSG_ERROR([the libcrypto found is not a recent AWS-LC, with ML-KEM])],
+       [[#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/nid.h>
+#include <openssl/rsa.h>]])
+     CPPFLAGS=$gf_save_CPPFLAGS
+     dnl A static libcrypto of AWS-LC wants the thread library.
+     gf_save_LIBS=$LIBS
+     AC_SEARCH_LIBS([pthread_create], [pthread])
+     CRYPTO_CFLAGS=$AWSLC_CFLAGS
+     CRYPTO_LIBS="$AWSLC_LIBS $LIBS"
+     LIBS=$gf_save_LIBS
+     CRYPTO_PC_REQUIRES=libcrypto],
+  [AC_MSG_ERROR([unknown crypto backend '$with_crypto' (known: gcrypt, awslc)])])
+dnl For the integration scripts, which ask a peer for algorithms by name.
+HAVE_SNTRUP761=no
+AS_IF([test "x$with_crypto" = xgcrypt], [HAVE_SNTRUP761=yes])
+AC_SUBST([HAVE_SNTRUP761])
+AC_SUBST([CRYPTO_CFLAGS])
+AC_SUBST([CRYPTO_LIBS])
+AC_SUBST([CRYPTO_PC_REQUIRES])
+AM_CONDITIONAL([CRYPTO_GCRYPT], [test "x$with_crypto" = xgcrypt])
+AM_CONDITIONAL([CRYPTO_AWSLC], [test "x$with_crypto" = xawslc])
+AM_CONDITIONAL([HAVE_LIBGCRYPT], [test "x$have_libgcrypt" = xyes])
 
 dnl Certificates.  Plain SSH keys and OpenSSH certificates need nothing but
-dnl libgcrypt.  GnuTLS is for the X.509 host key and user key formats of
+dnl the crypto library.  GnuTLS is for the X.509 host key and user key formats of
 dnl RFC 6187 (x509.h): chain parsing and validation.  Without it those keys
 dnl are not available.
 AC_ARG_WITH([gnutls],
