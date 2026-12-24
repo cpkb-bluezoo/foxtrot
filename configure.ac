@@ -26,8 +26,8 @@ AC_CONFIG_AUX_DIR([build-aux])
 AC_CONFIG_MACRO_DIRS([m4])
 AC_CONFIG_HEADERS([config.h])
 
-dnl "gnu" strictness (the default) is what a GNU package must have: it
-dnl has automake itself refuse a "make dist" that is missing README,
+dnl "gnu" strictness (the default) has automake itself refuse a
+dnl "make dist" that is missing README,
 dnl INSTALL, NEWS, AUTHORS, ChangeLog or COPYING.
 AM_INIT_AUTOMAKE([1.16 -Wall -Werror subdir-objects
                   color-tests parallel-tests])

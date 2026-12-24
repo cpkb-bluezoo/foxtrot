@@ -19,6 +19,9 @@
 # Makefile variables for PO directory in any package using GNU gettext.
 
 DOMAIN = $(PACKAGE)
+# Not a GNU package: left empty, gettext guesses from whatever files are in
+# the top directory.
+PACKAGE_GNU = no
 
 subdir = po
 top_builddir = ..

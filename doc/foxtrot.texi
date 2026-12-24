@@ -60,10 +60,10 @@ Documentation License''.
 @chapter Introduction
 @cindex foxtrot
 
-foxtrot is an engine for the Secure Shell protocol (SSH-2), written in C
-for the GNU system.  It is the SSH counterpart of quickstep, which does the
-same for QUIC and TLS, and is meant to be the substrate on which SSH and
-SFTP clients and servers are built.
+foxtrot is an engine for the Secure Shell protocol (SSH-2), written in C.
+It is the SSH counterpart of quickstep, which does the same for QUIC and
+TLS, and is meant to be the substrate on which SSH and SFTP clients and
+servers are built.
 
 It is designed in the same way.  A thin cryptographic layer over
 libgcrypt; incremental parsers that deliver semantic events; reactive state

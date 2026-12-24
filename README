@@ -1,10 +1,10 @@
 foxtrot
 =======
 
-foxtrot is an SSH-2 engine written in C for the GNU system: the transport
-layer (RFC 4253), user authentication (RFC 4252), the connection protocol
-(RFC 4254) and SFTP.  It is the substrate on which SSH and SFTP clients and
-servers are meant to be built.
+foxtrot is an SSH-2 engine written in C: the transport layer (RFC 4253), user
+authentication (RFC 4252), the connection protocol (RFC 4254) and SFTP.  It
+is the substrate on which SSH and SFTP clients and servers are meant to be
+built.
 
 It is a sibling of quickstep (QUIC and TLS) and follows the same design: a
 thin cryptographic layer over libgcrypt, incremental push parsers that

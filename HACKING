@@ -215,13 +215,11 @@ declaration its text, and a comment that begins with ---- a subsection.
 Declarations with no blank line between them share one description.  The
 overview, doc/foxtrot.7, is written by hand.
 
-Copyright assignment
---------------------
+Copyright and licence
+---------------------
 
-The project intends to become part of the GNU system with copyright
-assigned to the Free Software Foundation.  Until then, keep the notice
-"Copyright (C) YEAR Name" in each file, and do not incorporate code whose
-licence is not compatible with GPLv3+.
+Keep the notice "Copyright (C) YEAR Name" in each file, and do not
+incorporate code whose licence is not compatible with GPLv3+.
 
 Documentation and translation
 -----------------------------
