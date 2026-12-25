@@ -349,10 +349,11 @@ enum gfb_chain
 int gfb_trust_verify_chain (const gfb_trust *t, gfb_cert *const *chain,
                             size_t n, const char *purpose_oid,
                             enum gfb_chain *verdict);
-/* The next CA of T, from *POS (at first 0), that signed C, or NULL.  It
-   stays T's.  */
-const gfb_cert *gfb_trust_issuer (const gfb_trust *t, const gfb_cert *c,
-                                  size_t *pos);
+/* The next CA of T, from *POS (at first 0), that signed CHAIN[N-1] and, as
+   the only one trusted, still vouches for the chain, or NULL.  It stays
+   T's.  */
+const gfb_cert *gfb_trust_issuer (const gfb_trust *t, gfb_cert *const *chain,
+                                  size_t n, size_t *pos);
 
 /* A successful OCSP response.  */
 typedef struct gfb_ocsp gfb_ocsp;

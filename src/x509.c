@@ -632,16 +632,17 @@ gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
         w = _("chain not trusted");
       goto out;
     }
-  /* The CA's dates: some CA in the store that issued the last certificate
-     and is itself in its dates.  (The chain was found trusted; time was
-     left to us.)  */
+  /* The CA's dates: some CA in the store that issued the last certificate,
+     vouches for the chain by itself and is in its dates.  (The chain was
+     found trusted, but perhaps by another certificate of the same CA; time
+     was left to us.)  */
   {
     const char *cw = _("no valid CA");
     const gfb_cert *ca;
     size_t pos = 0;
 
     do
-      ca = gfb_trust_issuer (t->store, crt[n - 1], &pos);
+      ca = gfb_trust_issuer (t->store, crt, n, &pos);
     while (ca != NULL && !in_dates (ca, now, &cw));
     if (ca == NULL)
       {

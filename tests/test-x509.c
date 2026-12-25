@@ -816,6 +816,44 @@ test_crl_dates (void)
   gf_x509_trust_free (t);
 }
 
+/* Name constraints on the anchor, and which of two certificates of a CA may
+   answer for the chain's being in date.  */
+static void
+test_anchor_constraints (void)
+{
+  const char *permits[] = { vec_xs_root_permits };
+  const char *excludes[] = { vec_xs_root_excludes };
+  const char *renewed[] = { vec_xs_root_expired, vec_xs_root };
+  const char *stale[][2] = {
+    { vec_xs_root_expired, vec_xs_root_excludes },
+    { vec_xs_root_excludes, vec_xs_root_expired }
+  };
+  gf_x509_trust *t;
+  size_t i;
+
+  t = trust_with (permits, 1);
+  GOOD (t, vec_xs_plain, GF_X509_SERVER, NULL, NOW);
+  GOOD (t, vec_xs_with_root_permits, GF_X509_SERVER, NULL, NOW);
+  gf_x509_trust_free (t);
+  t = trust_with (excludes, 1);
+  REFUSED (t, vec_xs_plain);
+  gf_x509_trust_free (t);
+  t = trust_with (renewed + 1, 1);
+  GOOD (t, vec_xs_inter_twice, GF_X509_SERVER, NULL, NOW);
+  gf_x509_trust_free (t);
+  /* A CA renewed: the certificate that is in date answers.  */
+  t = trust_with (renewed, 2);
+  GOOD (t, vec_xs_plain, GF_X509_SERVER, NULL, NOW);
+  gf_x509_trust_free (t);
+  /* But not one whose constraints forbid the chain.  */
+  for (i = 0; i < 2; i++)
+    {
+      t = trust_with (stale[i], 2);
+      REFUSED (t, vec_xs_plain);
+      gf_x509_trust_free (t);
+    }
+}
+
 int
 main (void)
 {
@@ -829,6 +867,7 @@ main (void)
   test_names ();
   test_backends_agree ();
   test_crl_dates ();
+  test_anchor_constraints ();
   TST_DONE ();
 }
 

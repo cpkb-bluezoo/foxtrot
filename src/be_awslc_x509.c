@@ -817,7 +817,8 @@ path_verdict (const gfb_trust *t, STACK_OF (X509) *path,
         return GFB_CHAIN_REVOKED;
       if (weak_key (x) || (!anchor && weak_signature (x)))
         weak = 1;
-      if ((!anchor || i == 0) && purpose_excluded (x, purpose_oid))
+      if (purpose_oid != NULL && (!anchor || i == 0)
+          && purpose_excluded (x, purpose_oid))
         excluded = 1;
       if (!anchor && unenforced (x))
         broken = 1;
@@ -856,17 +857,18 @@ error_verdict (int err)
     }
 }
 
-int
-gfb_trust_verify_chain (const gfb_trust *t, gfb_cert *const *chain, size_t n,
-                        const char *purpose_oid, enum gfb_chain *verdict)
+/* Whether CHAIN leads to a CA of STORE, and what is wrong if not.
+   PURPOSE_OID may be NULL, for no question of purposes.  */
+static int
+check_path (const gfb_trust *t, X509_STORE *store, gfb_cert *const *chain,
+            size_t n, const char *purpose_oid, enum gfb_chain *verdict)
 {
   STACK_OF (X509) *untrusted = sk_X509_new_null ();
   X509_STORE_CTX *ctx = X509_STORE_CTX_new ();
-  X509_STORE *store = store_for (t, chain, n);
   int rc = GF_ERR_CRYPTO;
   size_t i;
 
-  if (untrusted == NULL || ctx == NULL || store == NULL)
+  if (untrusted == NULL || ctx == NULL)
     goto done;
   /* AWS-LC finds a path among whatever it is given; here the chain has to
      be one as it stands, so it gets only as much of it as is in order.  */
@@ -886,20 +888,48 @@ gfb_trust_verify_chain (const gfb_trust *t, gfb_cert *const *chain, size_t n,
   rc = GF_OK;
 done:
   X509_STORE_CTX_free (ctx);
-  X509_STORE_free (store);
   sk_X509_free (untrusted);
   ERR_clear_error ();
   return rc;
 }
 
+int
+gfb_trust_verify_chain (const gfb_trust *t, gfb_cert *const *chain, size_t n,
+                        const char *purpose_oid, enum gfb_chain *verdict)
+{
+  X509_STORE *store = store_for (t, chain, n);
+  int rc = GF_ERR_CRYPTO;
+
+  if (store != NULL)
+    rc = check_path (t, store, chain, n, purpose_oid, verdict);
+  X509_STORE_free (store);
+  return rc;
+}
+
+/* Whether CHAIN holds with CA as the only one trusted.  */
+static int
+vouches (const gfb_trust *t, X509 *ca, gfb_cert *const *chain, size_t n)
+{
+  X509_STORE *store = X509_STORE_new ();
+  enum gfb_chain verdict = GFB_CHAIN_UNTRUSTED;
+  int ok = store != NULL && X509_STORE_add_cert (store, ca) == 1
+    && check_path (t, store, chain, n, NULL, &verdict) == GF_OK
+    && verdict == GFB_CHAIN_OK;
+
+  X509_STORE_free (store);
+  ERR_clear_error ();
+  return ok;
+}
+
 const gfb_cert *
-gfb_trust_issuer (const gfb_trust *t, const gfb_cert *c, size_t *pos)
+gfb_trust_issuer (const gfb_trust *t, gfb_cert *const *chain, size_t n,
+                  size_t *pos)
 {
   while (*pos < sk_X509_num (t->cas))
     {
       X509 *ca = sk_X509_value (t->cas, (*pos)++);
 
-      if (issued (ca, CRT (c)))
+      if (issued (ca, CRT (chain[n - 1])) && vouches (t, ca, chain, n))
         return CERT (ca);
     }
   return NULL;

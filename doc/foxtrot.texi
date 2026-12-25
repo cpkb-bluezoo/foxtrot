@@ -678,8 +678,8 @@ about an address or a common name) and refuses some GnuTLS accepts (names
 outside a permitted directory name or URI).  It refuses an
 anchor without basic constraints, SHA-3 signatures, and an OCSP responder
 whose key is weak.
-GnuTLS may refuse a chain to one of two CAs that have the same name and no
-key identifiers.
+Either may refuse a chain where two CA certificates have the same name and no
+key identifiers, as when a CA changes its key.
 
 The validation is the library's; the tests compare chains against
 @command{openssl verify}, with certificates made by another implementation,
@@ -700,7 +700,9 @@ chain is accepted for a user.
 @item
 The chain must lead from the end certificate, each issued by the next, to a CA
 in the store (the root may be left out of the chain, or put at the end);
-every certificate, the CA's too, must be in its dates by the caller's clock; no
+every certificate, the CA's too, must be in its dates by the caller's clock
+(where the store has two certificates of a CA, the one in date must itself
+vouch for the chain); no
 signature may be MD5 or SHA-1; keys are held to 112 bits of strength.
 @item
 The purpose is the one of RFC 6187, id-kp-secureShellServer or

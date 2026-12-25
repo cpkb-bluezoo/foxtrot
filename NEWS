@@ -18,6 +18,8 @@ foxtrot NEWS - history of user-visible changes.
 
 ** A revocation list that is out of date, or dated ahead, by the system's clock is loaded and applied.  It was refused (GF_ERR_HOSTKEY), so what it listed was not revoked.
 
+** A root with name constraints no longer makes a good chain fail with "no valid CA" when an intermediate's common name falls outside them.
+
 ** A server's host key can be held elsewhere: with a sign event (host_sign through the session) its public half is enough, and gf_conn_sign_respond answers, at once or later.
 
 ** A client can put off trusting a host key: its host_key event returns GF_HOSTKEY_LATER, and gf_conn_host_key_respond (or gf_session_host_key_respond) answers.

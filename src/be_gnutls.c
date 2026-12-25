@@ -397,21 +397,48 @@ gfb_trust_verify_chain (const gfb_trust *t, gfb_cert *const *chain, size_t n,
   return GF_OK;
 }
 
-const gfb_cert *
-gfb_trust_issuer (const gfb_trust *t, const gfb_cert *c, size_t *pos)
+/* Whether the chain holds with CA as the only one trusted, asked as the
+   check of the whole store is asked.  Of the last certificate alone GnuTLS
+   would apply the CA's name constraints to an intermediate's common name,
+   and gnutls_x509_crt_list_verify stops at a certificate sent twice.  */
+static int
+vouches (gnutls_x509_crt_t ca, gnutls_x509_crt_t *crt, size_t n)
 {
+  gnutls_x509_trust_list_t list;
+  unsigned int status = 0;
+  int ok;
+
+  if (gnutls_x509_trust_list_init (&list, 0) != 0)
+    return 0;
+  ok = gnutls_x509_trust_list_add_cas (list, &ca, 1, 0) == 1
+    && gnutls_x509_trust_list_verify_crt2 (list, crt, (unsigned) n, NULL, 0,
+         GNUTLS_VERIFY_DISABLE_TIME_CHECKS
+         | GNUTLS_VERIFY_DO_NOT_ALLOW_UNSORTED_CHAIN
+         | GNUTLS_PROFILE_TO_VFLAGS (GNUTLS_PROFILE_MEDIUM),
+         &status, NULL) == 0
+    && status == 0;
+  /* The certificate stays ours.  */
+  gnutls_x509_trust_list_deinit (list, 0);
+  return ok;
+}
+const gfb_cert *
+gfb_trust_issuer (const gfb_trust *t, gfb_cert *const *chain, size_t n,
+                  size_t *pos)
+{
+  gnutls_x509_crt_t crt[MAX_CHAIN];
+  size_t k;
+
+  if (n > MAX_CHAIN)
+    return NULL;
+  for (k = 0; k < n; k++)
+    crt[k] = CRT (chain[k]);
   while (*pos < t->nca)
     {
       size_t i = (*pos)++;
-      unsigned int st = 0;
 
-      if (gnutls_x509_crt_check_issuer (CRT (c), t->cas[i]) <= 0)
-        continue;
-      if (gnutls_x509_crt_verify (CRT (c), &t->cas[i], 1,
-                                  GNUTLS_VERIFY_DISABLE_TIME_CHECKS, &st) != 0
-          || st != 0)
-        continue;
-      return CERT (t->cas[i]);
+      if (gnutls_x509_crt_check_issuer (crt[n - 1], t->cas[i]) > 0
+          && vouches (t->cas[i], crt, n))
+        return CERT (t->cas[i]);
     }
   return NULL;
 }

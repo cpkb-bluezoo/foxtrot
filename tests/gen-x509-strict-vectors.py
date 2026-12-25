@@ -40,10 +40,10 @@ def nm(x):
 def usage(sign=False, ca=False):
     return x509.KeyUsage(sign, False, False, False, False, ca, ca, False, False)
 serial = [2000]
-def make(sub, k, iss, ik, ca=True, pathlen=None, eku=None, ext=()):
+def make(sub, k, iss, ik, ca=True, pathlen=None, eku=None, ext=(), start=D(2020), end=D(2099)):
     serial[0] += 1
     b = (x509.CertificateBuilder().subject_name(nm(sub)).issuer_name(nm(iss)).public_key(k.public_key())
-         .serial_number(serial[0]).not_valid_before(D(2020)).not_valid_after(D(2099))
+         .serial_number(serial[0]).not_valid_before(start).not_valid_after(end)
          .add_extension(x509.BasicConstraints(ca=ca, path_length=pathlen), critical=True)
          .add_extension(usage(sign=not ca, ca=ca), critical=True))
     if not ca:
@@ -136,6 +136,20 @@ emit('root_pathlen0', der(make('Root', rk, 'Root', rk, pathlen=0)))
 emit('policy_constraints', blob([leaf, make('Inter', ik, 'Root', rk, ext=[x509.PolicyConstraints(0, None)])]))
 emit('name_excluded', blob([leaf, make('Inter', ik, 'Root', rk,
      ext=[x509.NameConstraints(None, [x509.DNSName('example.org')])])]))
+
+# Constraints on the anchor that allow the end certificate's name, which the
+# intermediate's common name would not satisfy, and ones that forbid it.  The
+# last has the anchor's key and name, and is out of date.
+def constrained(permitted, excluded):
+    return make('Root', rk, 'Root', rk, ext=[x509.NameConstraints(permitted, excluded)])
+permit = constrained([x509.DNSName('example.org')], None)
+emit('root_permits', der(permit))
+emit('with_root_permits', blob([leaf, inter, permit]))
+emit('root_excludes', der(constrained(None, [x509.DNSName('example.org')])))
+emit('root_expired', der(make('Root', rk, 'Root', rk, start=D(2010), end=D(2011))))
+
+# A certificate sent twice does not spoil a chain.
+emit('inter_twice', blob([leaf, inter, inter]))
 
 # An anchor's own extended key usage says nothing about the chain.
 emit('root_tls_only', der(make('Root', rk, 'Root', rk, eku=[EKU.SERVER_AUTH])))
