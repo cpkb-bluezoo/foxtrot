@@ -41,109 +41,26 @@
 
 static gf_key *keys[NKEYS];
 static char edline[1024];
-/* In FIPS, the text of the Ed25519 CA that the corpus names and that of the
-   P-256 CA of keys 3 and 4.  */
-static char ed_ca[256], fips_ca[512];
-
-/* The text of K, "type base64", in OUT.  */
-static void
-key_line (const gf_key *k, char *out, size_t cap)
-{
-  size_t len;
-
-  if (gf_key_to_text (k, out, cap, &len) != GF_OK)
-    abort ();
-  while (len > 0 && out[len - 1] == '\n')
-    out[--len] = '\0';
-}
-
-/* FIPS has no Ed25519, so no certificate from the Ed25519 CA can be had:
-   keys 3 and 4 are made by the P-256 CA of the vectors instead.  */
-static void
-fips_certs (void)
-{
-  static const char *const names[] = { "alice", "bob" };
-  static uint8_t b[4096];
-  gf_key *ca = NULL, *ed = NULL;
-  gf_cert_spec s;
-  size_t n;
-
-  n = fuzz_unhex (vec_ca_ed_blob, b, sizeof b);
-  if (gf_key_from_blob (&ed, b, n) != GF_OK
-      || gf_key_from_openssh_private (&ca, vec_ca_p256_private,
-                                      strlen (vec_ca_p256_private)) != GF_OK)
-    abort ();
-  memset (&s, 0, sizeof s);
-  s.type = GF_CERT_USER;
-  s.serial = 1;
-  s.key_id = "fips";
-  s.principals = names;
-  s.nprincipals = 2;
-  s.valid_after = 1577836800u;
-  s.valid_before = 4102358400u;
-  s.allow = GF_CERT_ALLOW_ALL;
-  s.force_command = "/bin/true";
-  s.source_address = "192.0.2.0/24";
-  if (gf_cert_sign (&keys[3], ca, keys[1], &s, 0) != GF_OK)
-    abort ();
-  s.nprincipals = 1;
-  s.valid_after = 0;
-  s.valid_before = UINT64_MAX - 1;
-  s.force_command = NULL;
-  s.source_address = NULL;
-  if (gf_cert_sign (&keys[4], ca, keys[1], &s, 0) != GF_OK)
-    abort ();
-  key_line (ed, ed_ca, sizeof ed_ca);
-  key_line (ca, fips_ca, sizeof fips_ca);
-  gf_key_free (ed);
-  gf_key_free (ca);
-}
-
-/* Every mention of the Ed25519 CA in the N bytes of TEXT (CAP of them there)
-   becomes one of the P-256 CA; returns the new length.  */
-static size_t
-name_fips_ca (char *text, size_t n, size_t cap)
-{
-  size_t ol = strlen (ed_ca), nl = strlen (fips_ca), i;
-
-  for (i = 0; i + ol <= n && n - ol + nl <= cap; i++)
-    if (memcmp (text + i, ed_ca, ol) == 0)
-      {
-        memmove (text + i + nl, text + i + ol, n - i - ol);
-        memcpy (text + i, fips_ca, nl);
-        n = n - ol + nl;
-        i += nl - 1;
-      }
-  return n;
-}
 
 int
 LLVMFuzzerInitialize (int *argc, char ***argv)
 {
   static uint8_t b[4096];
   size_t n, len;
-  int fips;
 
   (void) argc;
   (void) argv;
   gf_crypto_start (GF_CRYPTO_DEFAULT);
-  fips = gf_crypto_active_profile () == GF_CRYPTO_FIPS;
-  if (gf_key_generate (&keys[0], fips ? GF_KEY_ECDSA_P256 : GF_KEY_ED25519,
-                       0) != GF_OK
+  if (gf_key_generate (&keys[0], GF_KEY_ED25519, 0) != GF_OK
       || gf_key_generate (&keys[1], GF_KEY_ECDSA_P256, 0) != GF_OK
       || gf_key_generate (&keys[2], GF_KEY_RSA, 2048) != GF_OK)
     abort ();
-  if (fips)
-    fips_certs ();
-  else
-    {
-      n = fuzz_unhex (vec_ed_user_cert, b, sizeof b);
-      if (gf_key_from_blob (&keys[3], b, n) != GF_OK)
-        abort ();
-      n = fuzz_unhex (vec_forever_cert, b, sizeof b);
-      if (gf_key_from_blob (&keys[4], b, n) != GF_OK)
-        abort ();
-    }
+  n = fuzz_unhex (vec_ed_user_cert, b, sizeof b);
+  if (gf_key_from_blob (&keys[3], b, n) != GF_OK)
+    abort ();
+  n = fuzz_unhex (vec_forever_cert, b, sizeof b);
+  if (gf_key_from_blob (&keys[4], b, n) != GF_OK)
+    abort ();
   if (gf_key_to_text (keys[0], edline, sizeof edline - 2, &len) != GF_OK)
     abort ();
   return 0;
@@ -229,8 +146,6 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
   if (size > 65536)
     size = 65536;
   memcpy (text, data, size);
-  if (fips_ca[0] != '\0')
-    size = name_fips_ca (text, size, sizeof text);
   if (gf_authkeys_new (&t) != GF_OK)
     return 0;
   if (gf_authkeys_load (t, text, size, &bad) == GF_OK)

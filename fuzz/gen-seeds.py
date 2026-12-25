@@ -353,7 +353,7 @@ add('conn', 'client-cut', b'\x00\x05' + sinit)
 p256g = bytes.fromhex('04'
     '6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'
     '4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')
-fips = ('ecdsa-sha2-nistp256', 'aes256-gcm@openssh.com')
+fips = ('ssh-ed25519', 'aes256-gcm@openssh.com')
 cinit = (b'SSH-2.0-OpenSSH_9.6\r\n'
          + pkt(kexinit('ecdh-sha2-nistp256,ext-info-c,kex-strict-c-v00@openssh.com', *fips))
          + pkt(b'\x1e' + s(p256g)) + pkt(b'\x15') + bytes(100))
@@ -361,7 +361,7 @@ add('conn', 'server-flight-fips', b'\x01\x20' + cinit)
 add('conn', 'server-later-fips', b'\x03\x03' + cinit)
 sinit = (b'SSH-2.0-sshd\r\n'
          + pkt(kexinit('ecdh-sha2-nistp256,ext-info-s,kex-strict-s-v00@openssh.com', *fips))
-         + pkt(b'\x1f' + s(b'\0' * 104) + s(p256g) + s(b'\0' * 100)) + pkt(b'\x15'))
+         + pkt(b'\x1f' + s(b'\0' * 51) + s(p256g) + s(b'\0' * 83)) + pkt(b'\x15'))
 add('conn', 'client-flight-fips', b'\x00\x20' + sinit)
 add('conn', 'ident-only', b'\x01\x01SSH-2.0-x\r\n')
 add('conn', 'garbage', b'\x01\x20' + b'SSH-2.0-x\r\n' + bytes(range(256)))

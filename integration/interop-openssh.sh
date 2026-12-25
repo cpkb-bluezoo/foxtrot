@@ -78,15 +78,16 @@ pick_port ()
   echo $(( 20000 + $$ % 20000 + portn ))
 }
 
-for t in $keytypes; do
-  $SSH_KEYGEN -q $(keyopts $t) -N '' -f "$dir/hk_$t" || exit 99
+for t in ed25519 ecdsa rsa; do
+  b=; [ $t = rsa ] && b="-b 2048"
+  $SSH_KEYGEN -q -t $t $b -N '' -f "$dir/hk_$t" || exit 99
   # User keys, and the one sshd will not know.
-  $SSH_KEYGEN -q $(keyopts $t) -N '' -f "$dir/uk_$t" || exit 99
+  $SSH_KEYGEN -q -t $t $b -N '' -f "$dir/uk_$t" || exit 99
 done
-$SSH_KEYGEN -q $(keyopts $main) -N '' -f "$dir/stranger" || exit 99
+$SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/stranger" || exit 99
 cat "$dir"/uk_*.pub > "$dir/authorized_keys"
 user=$(id -un)
-no_penalties=$(sshd_no_penalties "$dir/hk_${main}")
+no_penalties=$(sshd_no_penalties "$dir/hk_ed25519")
 
 # ---------------------------------------------------------------------
 # foxtrot client against sshd
@@ -96,7 +97,7 @@ port=$(pick_port)
 cat > "$dir/sshd_config" <<EOT
 Port $port
 ListenAddress 127.0.0.1
-HostKey $dir/hk_${main}
+HostKey $dir/hk_ed25519
 HostKey $dir/hk_ecdsa
 HostKey $dir/hk_rsa
 PidFile $dir/sshd.pid
@@ -140,18 +141,18 @@ for c in $ciphers; do
   client --no-auth --cipher $c || { fail "client cipher $c"; cat "$dir/client.out"; }
   grep -q "^KEX .* $c " "$dir/client.out" || fail "client cipher $c: not negotiated"
 done
-for h in $mainalg ecdsa-sha2-nistp256 rsa-sha2-512 rsa-sha2-256; do
+for h in ssh-ed25519 ecdsa-sha2-nistp256 rsa-sha2-512 rsa-sha2-256; do
   client --no-auth --hostkey $h || { fail "client hostkey $h"; cat "$dir/client.out"; }
   grep -q "^KEX .* $h\$" "$dir/client.out" || fail "client hostkey $h: not negotiated"
 done
 # The host key fingerprint is the one ssh-keygen prints.
-fp=$($SSH_KEYGEN -l -f "$dir/hk_${main}.pub" | cut -d' ' -f2)
-client --no-auth --hostkey $mainalg --fingerprint "$fp" || fail "client fingerprint match"
-client --no-auth --hostkey $mainalg --fingerprint SHA256:wrong && fail "client accepted a wrong fingerprint"
+fp=$($SSH_KEYGEN -l -f "$dir/hk_ed25519.pub" | cut -d' ' -f2)
+client --no-auth --hostkey ssh-ed25519 --fingerprint "$fp" || fail "client fingerprint match"
+client --no-auth --hostkey ssh-ed25519 --fingerprint SHA256:wrong && fail "client accepted a wrong fingerprint"
 
 # Public key authentication with each kind of key; sshd announces host-bound
 # authentication and foxtrot's client then uses it.
-for t in $keytypes; do
+for t in ed25519 ecdsa rsa; do
   client --user "$user" --key "$dir/uk_$t" \
     || { fail "client publickey $t"; cat "$dir/client.out"; }
   grep -q '^AUTH OK' "$dir/client.out" || fail "client publickey $t: not authenticated"
@@ -159,13 +160,13 @@ done
 # A key sshd does not know, and a user it does not have.
 client --user "$user" --key "$dir/stranger" && fail "client authenticated with an unknown key"
 grep -q '^AUTH FAILED' "$dir/client.out" || fail "unknown key: no failure reported"
-client --user no-such-user-here --key "$dir/uk_${main}" && fail "client authenticated as an unknown user"
+client --user no-such-user-here --key "$dir/uk_ed25519" && fail "client authenticated as an unknown user"
 # FIDO security keys: a token in software signs (with the application and
 # key handle the library gives it), the library packs its raw or DER answer
 # into the signature blob, and sshd's own verifier checks the result against
 # the sk key in authorized_keys.  The key made from the token's key has the
 # fingerprint ssh-keygen gives its public line.
-for t in $sktypes; do
+for t in ed25519 ecdsa; do
   "$CLIENT" 0 --sk-token "$dir/uk_$t" --print-sk-pub > "$dir/sk_$t.pub" \
     || { fail "sk $t: no public key"; continue; }
   cat "$dir/sk_$t.pub" >> "$dir/authorized_keys"
@@ -202,14 +203,14 @@ if [ -n "$agent_pid" ]; then
 echo "$ASKPASS_ANSWER"
 EOT
   chmod +x "$dir/agent-askpass"
-  $SSH_KEYGEN -q $(keyopts $main) -N 'agent passphrase' -f "$dir/enc" || exit 99
+  $SSH_KEYGEN -q -t ed25519 -N 'agent passphrase' -f "$dir/enc" || exit 99
   $SSH_KEYGEN -q -t ecdsa -b 521 -N '' -f "$dir/p521" || exit 99
   $SSH_KEYGEN -q -t rsa -b 1024 -N '' -f "$dir/rsa1k" || exit 99
   cat "$dir/enc.pub" >> "$dir/authorized_keys"
   $SSH_KEYGEN -y -P '' -f "$dir/enc" > /dev/null 2>&1 && fail "the agent test key is not protected"
   client --user "$user" --key "$dir/enc" && fail "client read a passphrase-protected key file"
   agent_skipped=2
-  for k in uk_${main} uk_ecdsa uk_rsa p521 rsa1k stranger; do
+  for k in uk_ed25519 uk_ecdsa uk_rsa p521 rsa1k stranger; do
     agent_add ssh-add -q "$dir/$k" || { fail "ssh-add $k"; }
   done
   if $SSH_KEYGEN -q -t dsa -N '' -f "$dir/dsa" 2>/dev/null \
@@ -235,7 +236,7 @@ EOT
     || { fail "agent: the identities or the skipped ones"; cat "$dir/client.out"; }
   grep -q '^AUTH OK' "$dir/client.out" || fail "client with an agent: not authenticated"
   # Each kind of key signs through the agent: the one with a passphrase too.
-  for k in uk_${main} uk_ecdsa uk_rsa enc; do
+  for k in uk_ed25519 uk_ecdsa uk_rsa enc; do
     agent_client --agent-key "$(fp_of $k)" \
       || { fail "client with the agent's $k"; cat "$dir/client.out"; }
     grep -q '^AGENT SIGN .* OK$' "$dir/client.out" && grep -q '^AUTH OK' "$dir/client.out" \
@@ -257,24 +258,24 @@ EOT
   grep -q '^REKEYED' "$dir/client.out" || fail "agent: no rekey"
   # session-bind: the agent checks the host key's signature of the exchange
   # hash, for each kind of host key, and refuses a damaged one.
-  for h in $mainalg ecdsa-sha2-nistp256 rsa-sha2-512 rsa-sha2-256; do
-    agent_client --agent-key "$(fp_of uk_${main})" --agent-bind --hostkey $h --rekey \
+  for h in ssh-ed25519 ecdsa-sha2-nistp256 rsa-sha2-512 rsa-sha2-256; do
+    agent_client --agent-key "$(fp_of uk_ed25519)" --agent-bind --hostkey $h --rekey \
       || { fail "agent bind with the $h host key"; cat "$dir/client.out"; }
     grep -q '^AGENT BIND OK$' "$dir/client.out" || fail "agent bind $h: not accepted"
-    agent_client --agent-key "$(fp_of uk_${main})" --agent-bind-bad --hostkey $h
+    agent_client --agent-key "$(fp_of uk_ed25519)" --agent-bind-bad --hostkey $h
     grep -q '^AGENT BIND REFUSED$' "$dir/client.out" || fail "agent bind $h: a damaged signature was accepted"
   done
   # A key that is good for one destination only (ssh-add -h): the agent signs
   # for it only in a session it has been told is with that host.
-  for h in $keytypes; do
+  for h in ed25519 ecdsa rsa; do
     echo "127.0.0.1 $(cut -d' ' -f1,2 "$dir/hk_$h.pub")" >> "$dir/kh_agent"
   done
   echo "elsewhere.example $(cut -d' ' -f1,2 "$dir/stranger.pub")" > "$dir/kh_agent_other"
   agent_add ssh-add -q -D
-  if agent_add ssh-add -q -H "$dir/kh_agent" -h 127.0.0.1 "$dir/uk_${main}" 2>/dev/null; then
+  if agent_add ssh-add -q -H "$dir/kh_agent" -h 127.0.0.1 "$dir/uk_ed25519" 2>/dev/null; then
     agent_client && fail "agent: a destination-constrained key signed for a session it was not told of"
-    grep -q "^AGENT SIGN $mainalg REFUSED\$" "$dir/client.out" || fail "agent constraint: no refusal"
-    for h in $mainalg ecdsa-sha2-nistp256 rsa-sha2-512; do
+    grep -q '^AGENT SIGN ssh-ed25519 REFUSED$' "$dir/client.out" || fail "agent constraint: no refusal"
+    for h in ssh-ed25519 ecdsa-sha2-nistp256 rsa-sha2-512; do
       agent_client --agent-bind --hostkey $h \
         || { fail "agent: constrained key after a bind ($h)"; cat "$dir/client.out"; }
       grep -q '^AGENT BIND OK$' "$dir/client.out" && grep -q '^AGENT SIGN .* OK$' "$dir/client.out" \
@@ -283,7 +284,7 @@ EOT
     agent_client --agent-bind-bad && fail "agent: a damaged bind let a constrained key sign"
     # Constrained to a host that is not this one.
     agent_add ssh-add -q -D
-    agent_add ssh-add -q -H "$dir/kh_agent_other" -h elsewhere.example "$dir/uk_${main}" \
+    agent_add ssh-add -q -H "$dir/kh_agent_other" -h elsewhere.example "$dir/uk_ed25519" \
       || fail "ssh-add -h elsewhere.example"
     agent_client --agent-bind && fail "agent: a key constrained to another host signed"
     grep -q '^AGENT SIGN .* OK$' "$dir/client.out" && fail "agent: signed for another host"
@@ -293,7 +294,7 @@ EOT
   agent_add ssh-add -q -D
 fi
 # Rekeying after authentication, in the middle of the session.
-client --user "$user" --key "$dir/uk_${main}" --rekey \
+client --user "$user" --key "$dir/uk_ed25519" --rekey \
   || { fail "client rekey"; cat "$dir/client.out"; }
 grep -q '^REKEYED' "$dir/client.out" || fail "client rekey: no rekey"
 client --user "$user" --key "$dir/uk_ecdsa" --rekey --kex $kex1 \
@@ -303,7 +304,7 @@ client --user "$user" --key "$dir/uk_ecdsa" --rekey --kex $kex1 \
 # bulk data both ways through the flow control, with rekeys on the way.
 cli_exec ()
 {
-  client --user "$user" --key "$dir/uk_${main}" "$@" \
+  client --user "$user" --key "$dir/uk_ed25519" "$@" \
     || { fail "client exec $*"; cat "$dir/client.out"; }
 }
 cli_exec --exec "echo hello"
@@ -410,7 +411,7 @@ EOT
   cli_exec --direct-streamlocal "$dir/no-such.sock"
   grep -q '^OPEN FAILED' "$dir/client.out" || fail "direct-streamlocal to a missing socket"
 
-  "$CLIENT" "$port" --user "$user" --key "$dir/uk_${main}" \
+  "$CLIENT" "$port" --user "$user" --key "$dir/uk_ed25519" \
     --streamlocal-forward "$dir/sl-fwd.sock" > "$dir/fsl.out" 2>&1 &
   fsl_pid=$!
   i=0; while [ $i -lt 50 ] && [ ! -S "$dir/sl-fwd.sock" ]; do sleep 0.1; i=$((i + 1)); done
@@ -433,10 +434,10 @@ fi
 # from, so they must work with the real thing.
 EXD=$builddir/../examples
 if [ -x "$EXD/ssh-run" ] && [ -x "$EXD/sftp-get" ]; then
-  for t in $keytypes; do
+  for t in ed25519 ecdsa rsa; do
     echo "[127.0.0.1]:$port $(cut -d' ' -f1,2 "$dir/hk_$t.pub")"
   done > "$dir/example_known_hosts"
-  out=$("$EXD/ssh-run" -p "$port" -i "$dir/uk_${main}" -k "$dir/example_known_hosts" \
+  out=$("$EXD/ssh-run" -p "$port" -i "$dir/uk_ed25519" -k "$dir/example_known_hosts" \
           "$user@127.0.0.1" "echo from the example" 2>&1)
   [ "$out" = "from the example" ] || { fail "examples/ssh-run against sshd: '$out'"; }
   "$EXD/ssh-run" -p "$port" -i "$dir/uk_ecdsa" -k "$dir/example_known_hosts" \
@@ -446,10 +447,10 @@ if [ -x "$EXD/ssh-run" ] && [ -x "$EXD/sftp-get" ]; then
     "$user@127.0.0.1" "$dir/cr/remote.txt" > "$dir/example_get.out" 2>&1
   cmp -s "$dir/example_get.out" "$dir/cr/remote.txt" \
     || { fail "examples/sftp-get against sshd"; cat "$dir/example_get.out"; }
-  "$EXD/sftp-get" -p "$port" -i "$dir/uk_${main}" -k "$dir/example_known_hosts" \
+  "$EXD/sftp-get" -p "$port" -i "$dir/uk_ed25519" -k "$dir/example_known_hosts" \
     "$user@127.0.0.1" "$dir/cr/up.bin" 2>/dev/null | cmp -s - "$dir/cr/up.bin" \
     || fail "examples/sftp-get of 12 MB against sshd"
-  "$EXD/sftp-get" -p "$port" -i "$dir/uk_${main}" -k "$dir/example_known_hosts" \
+  "$EXD/sftp-get" -p "$port" -i "$dir/uk_ed25519" -k "$dir/example_known_hosts" \
     "$user@127.0.0.1" "$dir/cr/nosuch" >/dev/null 2>&1
   [ $? -eq 1 ] || fail "examples/sftp-get of a missing file"
 fi
@@ -481,33 +482,33 @@ sshd_pid=
 
 # One CA, certificates for the user keys (valid for the user, with the host
 # names for the host key) and some that must not work.
-$SSH_KEYGEN -q $(keyopts $main) -N '' -f "$dir/ca" || exit 99
-$SSH_KEYGEN -q $(keyopts $main) -N '' -f "$dir/ca2" || exit 99
+$SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/ca" || exit 99
+$SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/ca2" || exit 99
 cert_user ()	# KEY ID OPTIONS...   -> KEY-cert.pub
 {
   ck=$1; cid=$2; shift 2
   $SSH_KEYGEN -q -s "$dir/ca" -I "$cid" -n "$user" "$@" "$dir/$ck.pub" || exit 99
   command cp -f "$dir/$ck-cert.pub" "$dir/$cid.cert.pub"
 }
-for t in $keytypes; do
+for t in ed25519 ecdsa rsa; do
   cert_user uk_$t "user-$t" -V -1h:+1h
 done
-cert_user uk_${main} other-principal -V -1h:+1h
-$SSH_KEYGEN -q -s "$dir/ca" -I otheruser -n nobody-at-all -V -1h:+1h "$dir/uk_${main}.pub" || exit 99
-command cp -f "$dir/uk_${main}-cert.pub" "$dir/otheruser.cert.pub"
-$SSH_KEYGEN -q -s "$dir/ca" -I expired -n "$user" -V -3d:-2d "$dir/uk_${main}.pub" || exit 99
-command cp -f "$dir/uk_${main}-cert.pub" "$dir/expired.cert.pub"
-$SSH_KEYGEN -q -s "$dir/ca2" -I wrongca -n "$user" -V -1h:+1h "$dir/uk_${main}.pub" || exit 99
-command cp -f "$dir/uk_${main}-cert.pub" "$dir/wrongca.cert.pub"
+cert_user uk_ed25519 other-principal -V -1h:+1h
+$SSH_KEYGEN -q -s "$dir/ca" -I otheruser -n nobody-at-all -V -1h:+1h "$dir/uk_ed25519.pub" || exit 99
+command cp -f "$dir/uk_ed25519-cert.pub" "$dir/otheruser.cert.pub"
+$SSH_KEYGEN -q -s "$dir/ca" -I expired -n "$user" -V -3d:-2d "$dir/uk_ed25519.pub" || exit 99
+command cp -f "$dir/uk_ed25519-cert.pub" "$dir/expired.cert.pub"
+$SSH_KEYGEN -q -s "$dir/ca2" -I wrongca -n "$user" -V -1h:+1h "$dir/uk_ed25519.pub" || exit 99
+command cp -f "$dir/uk_ed25519-cert.pub" "$dir/wrongca.cert.pub"
 $SSH_KEYGEN -q -s "$dir/ca" -I forced -n "$user" -V -1h:+1h -O force-command="echo forced" \
-  -O source-address=127.0.0.0/8 "$dir/uk_${main}.pub" || exit 99
-command cp -f "$dir/uk_${main}-cert.pub" "$dir/forced.cert.pub"
+  -O source-address=127.0.0.0/8 "$dir/uk_ed25519.pub" || exit 99
+command cp -f "$dir/uk_ed25519-cert.pub" "$dir/forced.cert.pub"
 $SSH_KEYGEN -q -s "$dir/ca" -I elsewhere -n "$user" -V -1h:+1h -O source-address=192.0.2.0/24 \
-  "$dir/uk_${main}.pub" || exit 99
-command cp -f "$dir/uk_${main}-cert.pub" "$dir/elsewhere.cert.pub"
+  "$dir/uk_ed25519.pub" || exit 99
+command cp -f "$dir/uk_ed25519-cert.pub" "$dir/elsewhere.cert.pub"
 # The host certificate, which names the host as it is dialled.
 $SSH_KEYGEN -q -s "$dir/ca" -h -I host-ed25519 -n 127.0.0.1,localhost -V -1h:+1h \
-  "$dir/hk_${main}.pub" || exit 99
+  "$dir/hk_ed25519.pub" || exit 99
 $SSH_KEYGEN -q -s "$dir/ca" -h -I host-wrongname -n www.example.org -V -1h:+1h \
   "$dir/hk_ecdsa.pub" || exit 99
 command cp -f "$dir/hk_ecdsa-cert.pub" "$dir/host-wrongname.cert.pub"
@@ -520,10 +521,10 @@ port=$(pick_port)
 cat > "$dir/sshd_config3" <<EOT
 Port $port
 ListenAddress 127.0.0.1
-HostKey $dir/hk_${main}
+HostKey $dir/hk_ed25519
 HostKey $dir/hk_ecdsa
 HostKey $dir/hk_rsa
-HostCertificate $dir/hk_${main}-cert.pub
+HostCertificate $dir/hk_ed25519-cert.pub
 HostCertificate $dir/hk_ecdsa-cert.pub
 HostCertificate $dir/hk_rsa-cert.pub
 PidFile $dir/sshd3.pid
@@ -552,30 +553,30 @@ kill -0 "$sshd_pid" 2>/dev/null || { cat "$dir/sshd3.log"; fail "sshd with certi
 if [ -n "$sshd_pid" ]; then
   # A user certificate of each kind of key gets in; the key alone does not
   # (sshd takes certificates only).
-  for t in $keytypes; do
+  for t in ed25519 ecdsa rsa; do
     client --user "$user" --key "$dir/uk_$t" --cert "$dir/user-$t.cert.pub" \
       || { fail "client certificate $t"; cat "$dir/client.out"; }
     grep -q '^AUTH OK' "$dir/client.out" || fail "client certificate $t: not authenticated"
   done
-  client --user "$user" --key "$dir/uk_${main}" --cert "$dir/user-${main}.cert.pub" \
+  client --user "$user" --key "$dir/uk_ed25519" --cert "$dir/user-ed25519.cert.pub" \
     --exec "echo through a certificate" \
     || { fail "client certificate exec"; cat "$dir/client.out"; }
   grep -q '^OUT through a certificate' "$dir/client.out" || fail "client certificate exec: no output"
-  client --user "$user" --key "$dir/uk_${main}" && fail "client got in with a key sshd has no authorization for"
+  client --user "$user" --key "$dir/uk_ed25519" && fail "client got in with a key sshd has no authorization for"
   # Certificates sshd turns down.
   for c in otheruser expired wrongca elsewhere; do
-    client --user "$user" --key "$dir/uk_${main}" --cert "$dir/$c.cert.pub" \
+    client --user "$user" --key "$dir/uk_ed25519" --cert "$dir/$c.cert.pub" \
       && fail "client got in with the $c certificate"
     grep -q '^AUTH FAILED' "$dir/client.out" || fail "client $c certificate: no failure reported"
   done
   # sshd's forced command is its own business; the certificate is accepted.
-  client --user "$user" --key "$dir/uk_${main}" --cert "$dir/forced.cert.pub" \
+  client --user "$user" --key "$dir/uk_ed25519" --cert "$dir/forced.cert.pub" \
     || { fail "client forced-command certificate"; cat "$dir/client.out"; }
   # Certificates in an agent: ssh-add loads KEY-cert.pub with KEY, and the
   # agent lists the key and its certificate.  sshd takes the certificate and
   # not the key, so what signs is the certificate, under its algorithm.
   if [ -n "$agent_pid" ]; then
-    for t in $keytypes; do
+    for t in ed25519 ecdsa rsa; do
       command cp -p "$dir/uk_$t" "$dir/agentkey_$t"
       command cp -f "$dir/user-$t.cert.pub" "$dir/agentkey_$t-cert.pub"
       agent_add ssh-add -q -D
@@ -596,7 +597,7 @@ if [ -n "$sshd_pid" ]; then
   # names the host dialled.
   echo "@cert-authority * $(cut -d' ' -f1,2 "$dir/ca.pub")" > "$dir/kh_ca"
   echo "@cert-authority * $(cut -d' ' -f1,2 "$dir/ca2.pub")" > "$dir/kh_ca2"
-  for h in $mainalg-cert-v01@openssh.com ecdsa-sha2-nistp256-cert-v01@openssh.com \
+  for h in ssh-ed25519-cert-v01@openssh.com ecdsa-sha2-nistp256-cert-v01@openssh.com \
            rsa-sha2-512-cert-v01@openssh.com rsa-sha2-256-cert-v01@openssh.com; do
     client --no-auth --hostkey $h --known-hosts "$dir/kh_ca" --host-name localhost \
       || { fail "client host certificate $h"; cat "$dir/client.out"; }
@@ -606,35 +607,35 @@ if [ -n "$sshd_pid" ]; then
   # Given only the CA, the client asks for the certificate algorithms by itself.
   client --no-auth --known-hosts "$dir/kh_ca" || { fail "client host certificate by default"; cat "$dir/client.out"; }
   grep -q '^KEX .*-cert-v01@openssh.com$' "$dir/client.out" || fail "client did not ask for a certificate"
-  client --no-auth --hostkey $mainalg-cert-v01@openssh.com && fail "client trusted a host certificate with nothing known"
+  client --no-auth --hostkey ssh-ed25519-cert-v01@openssh.com && fail "client trusted a host certificate with nothing known"
   grep -q '^HOSTCHECK UNTRUSTED' "$dir/client.out" || fail "host certificate without known_hosts: not refused"
-  client --no-auth --hostkey $mainalg-cert-v01@openssh.com --known-hosts "$dir/kh_ca2" \
+  client --no-auth --hostkey ssh-ed25519-cert-v01@openssh.com --known-hosts "$dir/kh_ca2" \
     && fail "client trusted a host certificate from another CA"
   grep -q '^HOSTCHECK CHANGED' "$dir/client.out" || fail "other CA: not reported as changed"
-  client --no-auth --hostkey $mainalg-cert-v01@openssh.com --known-hosts "$dir/kh_ca" \
+  client --no-auth --hostkey ssh-ed25519-cert-v01@openssh.com --known-hosts "$dir/kh_ca" \
     --host-name www.example.org && fail "client trusted a host certificate for another name"
   # The authentication that follows is bound to the host certificate.
-  client --known-hosts "$dir/kh_ca" --user "$user" --key "$dir/uk_${main}" \
-    --cert "$dir/user-${main}.cert.pub" \
+  client --known-hosts "$dir/kh_ca" --user "$user" --key "$dir/uk_ed25519" \
+    --cert "$dir/user-ed25519.cert.pub" \
     || { fail "client host and user certificates"; cat "$dir/client.out"; }
   grep -q '^AUTH OK' "$dir/client.out" || fail "client host and user certificates: not authenticated"
   # Plain host keys through known_hosts: it picks the algorithm of the key it
   # knows among the several sshd has, and refuses any other key.
-  for t in $keytypes; do
+  for t in ed25519 ecdsa rsa; do
     echo "[127.0.0.1]:$port $(cut -d' ' -f1,2 "$dir/hk_$t.pub")" > "$dir/kh_$t"
     client --no-auth --known-hosts "$dir/kh_$t" \
       || { fail "client known_hosts $t"; cat "$dir/client.out"; }
     grep -q '^HOSTCHECK MATCH' "$dir/client.out" || fail "client known_hosts $t: no match"
   done
-  client --no-auth --known-hosts "$dir/kh_${main}"
-  grep -q "^KEX .* $mainalg\$" "$dir/client.out" || fail "known_hosts $main: another algorithm offered"
+  client --no-auth --known-hosts "$dir/kh_ed25519"
+  grep -q '^KEX .* ssh-ed25519$' "$dir/client.out" || fail "known_hosts ed25519: another algorithm offered"
   client --no-auth --known-hosts "$dir/kh_ecdsa"
   grep -q '^KEX .* ecdsa-sha2-nistp256$' "$dir/client.out" || fail "known_hosts ecdsa: another algorithm offered"
   echo "[127.0.0.1]:$port $(cut -d' ' -f1,2 "$dir/stranger.pub")" > "$dir/kh_wrong"
   client --no-auth --known-hosts "$dir/kh_wrong" && fail "client accepted a host key known_hosts does not have"
   grep -q '^HOSTCHECK CHANGED' "$dir/client.out" || fail "wrong host key: not reported as changed"
-  echo "@revoked * $(cut -d' ' -f1,2 "$dir/hk_${main}.pub")" > "$dir/kh_revoked"
-  echo "[127.0.0.1]:$port $(cut -d' ' -f1,2 "$dir/hk_${main}.pub")" >> "$dir/kh_revoked"
+  echo "@revoked * $(cut -d' ' -f1,2 "$dir/hk_ed25519.pub")" > "$dir/kh_revoked"
+  echo "[127.0.0.1]:$port $(cut -d' ' -f1,2 "$dir/hk_ed25519.pub")" >> "$dir/kh_revoked"
   client --no-auth --known-hosts "$dir/kh_revoked" && fail "client accepted a revoked host key"
   grep -q '^HOSTCHECK REVOKED' "$dir/client.out" || fail "revoked host key: not reported"
   kill "$sshd_pid" 2>/dev/null
@@ -687,76 +688,76 @@ run_ssh ()
 }
 
 # Each kind of host key, with public key authentication.
-for hk in hk_${main} hk_ecdsa hk_rsa; do
-  run_ssh $hk --auth-key "$dir/uk_${main}" -- -o BatchMode=yes -i "$dir/uk_${main}"
+for hk in hk_ed25519 hk_ecdsa hk_rsa; do
+  run_ssh $hk --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes -i "$dir/uk_ed25519"
   grep -q "^AUTH OK $user publickey\$" "$dir/server.out" \
     || { fail "ssh against foxtrot with $hk"; cat "$dir/ssh.out" "$dir/server.out"; }
 done
 
 # Each kind of user key.
-for t in $keytypes; do
-  run_ssh hk_${main} --auth-key "$dir/uk_$t" -- -o BatchMode=yes -i "$dir/uk_$t"
+for t in ed25519 ecdsa rsa; do
+  run_ssh hk_ed25519 --auth-key "$dir/uk_$t" -- -o BatchMode=yes -i "$dir/uk_$t"
   grep -q "^AUTH OK $user publickey\$" "$dir/server.out" \
     || { fail "ssh user key $t"; cat "$dir/ssh.out" "$dir/server.out"; }
 done
 # Host-bound: ssh uses it when the server announces it.
-run_ssh hk_${main} --auth-key "$dir/uk_ecdsa" --hostbound -- -o BatchMode=yes -i "$dir/uk_ecdsa"
+run_ssh hk_ed25519 --auth-key "$dir/uk_ecdsa" --hostbound -- -o BatchMode=yes -i "$dir/uk_ecdsa"
 grep -q "^AUTH OK $user publickey-hostbound\$" "$dir/server.out" \
   || { fail "ssh host-bound publickey"; cat "$dir/ssh.out" "$dir/server.out"; }
 # A key the server does not know.
-run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- -o BatchMode=yes -i "$dir/stranger"
+run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes -i "$dir/stranger"
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh authenticated with an unknown key"
 # Password, right and wrong.
-ASKPASS_ANSWER=hunter2 run_ssh hk_${main} --password hunter2 -- \
+ASKPASS_ANSWER=hunter2 run_ssh hk_ed25519 --password hunter2 -- \
   -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1
 grep -q "^AUTH OK $user password\$" "$dir/server.out" \
   || { fail "ssh password"; cat "$dir/ssh.out" "$dir/server.out"; }
-ASKPASS_ANSWER=wrong run_ssh hk_${main} --password hunter2 -- \
+ASKPASS_ANSWER=wrong run_ssh hk_ed25519 --password hunter2 -- \
   -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh authenticated with a wrong password"
 # Keyboard-interactive.
-ASKPASS_ANSWER=4711 run_ssh hk_${main} --code 4711 -- \
+ASKPASS_ANSWER=4711 run_ssh hk_ed25519 --code 4711 -- \
   -o PreferredAuthentications=keyboard-interactive -o NumberOfPasswordPrompts=1
 grep -q "^AUTH OK $user keyboard-interactive\$" "$dir/server.out" \
   || { fail "ssh keyboard-interactive"; cat "$dir/ssh.out" "$dir/server.out"; }
-ASKPASS_ANSWER=0000 run_ssh hk_${main} --code 4711 -- \
+ASKPASS_ANSWER=0000 run_ssh hk_ed25519 --code 4711 -- \
   -o PreferredAuthentications=keyboard-interactive -o NumberOfPasswordPrompts=1
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh authenticated with a wrong code"
 # The server offers only what it has: a client that has a password and
 # the server only a key.
-ASKPASS_ANSWER=hunter2 run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- \
+ASKPASS_ANSWER=hunter2 run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- \
   -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh used a method the server does not offer"
 
 # User certificates: ssh offers the certificate, foxtrot's server checks the
 # CA, the principal, the dates and the options before it asks the program.
-for t in $keytypes; do
-  run_ssh hk_${main} --ca-key "$dir/ca.pub" -- -o BatchMode=yes -i "$dir/uk_$t" \
+for t in ed25519 ecdsa rsa; do
+  run_ssh hk_ed25519 --ca-key "$dir/ca.pub" -- -o BatchMode=yes -i "$dir/uk_$t" \
     -o CertificateFile="$dir/user-$t.cert.pub"
   grep -q "^AUTH OK $user publickey\$" "$dir/server.out" \
     || { fail "ssh certificate $t"; cat "$dir/ssh.out" "$dir/server.out"; }
   grep -q "^CERT serial=0 id=user-$t\$" "$dir/server.out" || fail "ssh certificate $t: not seen as one"
 done
-run_ssh hk_${main} --ca-key "$dir/ca.pub" --hostbound -- -o BatchMode=yes -i "$dir/uk_${main}" \
-  -o CertificateFile="$dir/user-${main}.cert.pub"
+run_ssh hk_ed25519 --ca-key "$dir/ca.pub" --hostbound -- -o BatchMode=yes -i "$dir/uk_ed25519" \
+  -o CertificateFile="$dir/user-ed25519.cert.pub"
 grep -q "^AUTH OK $user publickey-hostbound\$" "$dir/server.out" \
   || { fail "ssh host-bound certificate"; cat "$dir/ssh.out" "$dir/server.out"; }
 # The ones foxtrot must refuse: not signed by its CA, for someone else, out
 # of date, for another address, and no CA configured at all.
 for c in otheruser expired wrongca elsewhere; do
-  run_ssh hk_${main} --ca-key "$dir/ca.pub" -- -o BatchMode=yes -i "$dir/uk_${main}" \
+  run_ssh hk_ed25519 --ca-key "$dir/ca.pub" -- -o BatchMode=yes -i "$dir/uk_ed25519" \
     -o CertificateFile="$dir/$c.cert.pub"
   grep -q '^AUTH OK' "$dir/server.out" && fail "ssh got in with the $c certificate"
 done
-run_ssh hk_${main} --ca-key "$dir/ca2.pub" -- -o BatchMode=yes -i "$dir/uk_${main}" \
-  -o CertificateFile="$dir/user-${main}.cert.pub"
+run_ssh hk_ed25519 --ca-key "$dir/ca2.pub" -- -o BatchMode=yes -i "$dir/uk_ed25519" \
+  -o CertificateFile="$dir/user-ed25519.cert.pub"
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh got in with a certificate from a CA the server does not trust"
-run_ssh hk_${main} --auth-key "$dir/uk_ecdsa" -- -o BatchMode=yes -i "$dir/uk_${main}" \
-  -o CertificateFile="$dir/user-${main}.cert.pub"
+run_ssh hk_ed25519 --auth-key "$dir/uk_ecdsa" -- -o BatchMode=yes -i "$dir/uk_ed25519" \
+  -o CertificateFile="$dir/user-ed25519.cert.pub"
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh got in with a certificate and no CA configured"
 # The forced command replaces what the client asked for.
-SSH_CMD="echo requested" run_ssh hk_${main} --ca-key "$dir/ca.pub" -- -o BatchMode=yes \
-  -i "$dir/uk_${main}" -o CertificateFile="$dir/forced.cert.pub"
+SSH_CMD="echo requested" run_ssh hk_ed25519 --ca-key "$dir/ca.pub" -- -o BatchMode=yes \
+  -i "$dir/uk_ed25519" -o CertificateFile="$dir/forced.cert.pub"
 grep -q '^FORCE echo forced$' "$dir/server.out" && grep -q '^EXEC echo forced$' "$dir/server.out" \
   && grep -q '^forced$' "$dir/ssh.out" && ! grep -q requested "$dir/ssh.out" \
   || { fail "ssh forced command"; cat "$dir/ssh.out" "$dir/server.out"; }
@@ -764,11 +765,11 @@ grep -q '^FORCE echo forced$' "$dir/server.out" && grep -q '^EXEC echo forced$' 
 # Permissions: what a certificate lacks, foxtrot refuses before its program is
 # asked.  "ssh-keygen -O clear" leaves out permit-pty and
 # permit-port-forwarding; the default has them.
-$SSH_KEYGEN -q -s "$dir/ca" -I noperm -n "$user" -V -1h:+1h -O clear "$dir/uk_${main}.pub" || exit 99
-command cp -f "$dir/uk_${main}-cert.pub" "$dir/noperm.cert.pub"
-for c in "user-${main}" noperm; do
-  SSH_CMD="echo hello" run_ssh hk_${main} --ca-key "$dir/ca.pub" -- -tt -o BatchMode=yes \
-    -i "$dir/uk_${main}" -o CertificateFile="$dir/$c.cert.pub"
+$SSH_KEYGEN -q -s "$dir/ca" -I noperm -n "$user" -V -1h:+1h -O clear "$dir/uk_ed25519.pub" || exit 99
+command cp -f "$dir/uk_ed25519-cert.pub" "$dir/noperm.cert.pub"
+for c in user-ed25519 noperm; do
+  SSH_CMD="echo hello" run_ssh hk_ed25519 --ca-key "$dir/ca.pub" -- -tt -o BatchMode=yes \
+    -i "$dir/uk_ed25519" -o CertificateFile="$dir/$c.cert.pub"
   grep -q "^AUTH OK $user publickey\$" "$dir/server.out" || fail "ssh -tt with the $c certificate"
   if [ $c = noperm ]; then
     grep -q 'PTY allocation request failed' "$dir/ssh.out" || fail "a certificate without permit-pty got a pty"
@@ -779,12 +780,12 @@ for c in "user-${main}" noperm; do
   # up at once if it does not.
   sport=$(pick_port)
   : > "$dir/server.out"
-  "$SERVER" "$dir/hk_${main}" "$sport" --ca-key "$dir/ca.pub" > "$dir/server.out" 2>&1 &
+  "$SERVER" "$dir/hk_ed25519" "$sport" --ca-key "$dir/ca.pub" > "$dir/server.out" 2>&1 &
   server_pid=$!
   i=0
   while [ $i -lt 30 ] && ! grep -q READY "$dir/server.out" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
   # shellcheck disable=SC2086
-  $SSH $sshopts -o BatchMode=yes -o ExitOnForwardFailure=yes -i "$dir/uk_${main}" \
+  $SSH $sshopts -o BatchMode=yes -o ExitOnForwardFailure=yes -i "$dir/uk_ed25519" \
     -o CertificateFile="$dir/$c.cert.pub" -N -R "$((sport + 2000)):localhost:9" \
     -p "$sport" "$user@127.0.0.1" > "$dir/fwd.out" 2>&1 &
   fwd_pid=$!
@@ -809,42 +810,42 @@ echo "@cert-authority 127.0.0.1 $(cut -d' ' -f1,2 "$dir/ca.pub")" > "$dir/kh_ssh
 echo "@cert-authority 127.0.0.1 $(cut -d' ' -f1,2 "$dir/ca2.pub")" > "$dir/kh_ssh_ca2"
 saved_sshopts=$sshopts
 sshopts="-o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o LogLevel=ERROR"
-for hk in $keytypes; do
-  run_ssh hk_$hk --auth-key "$dir/uk_${main}" --host-cert "$dir/hk_$hk-cert.pub" -- \
-    -o BatchMode=yes -i "$dir/uk_${main}" -o UserKnownHostsFile="$dir/kh_ssh_ca"
+for hk in ed25519 ecdsa rsa; do
+  run_ssh hk_$hk --auth-key "$dir/uk_ed25519" --host-cert "$dir/hk_$hk-cert.pub" -- \
+    -o BatchMode=yes -i "$dir/uk_ed25519" -o UserKnownHostsFile="$dir/kh_ssh_ca"
   grep -q "^AUTH OK $user publickey\$" "$dir/server.out" \
     || { fail "ssh trusting a $hk host certificate"; cat "$dir/ssh.out" "$dir/server.out"; }
   grep -q "^KEX .*-cert-v01@openssh.com\$" "$dir/server.out" || fail "$hk host certificate not used"
 done
 # With the certificate and a user certificate, host-bound.
-run_ssh hk_${main} --ca-key "$dir/ca.pub" --hostbound --host-cert "$dir/hk_${main}-cert.pub" -- \
-  -o BatchMode=yes -i "$dir/uk_${main}" -o CertificateFile="$dir/user-${main}.cert.pub" \
+run_ssh hk_ed25519 --ca-key "$dir/ca.pub" --hostbound --host-cert "$dir/hk_ed25519-cert.pub" -- \
+  -o BatchMode=yes -i "$dir/uk_ed25519" -o CertificateFile="$dir/user-ed25519.cert.pub" \
   -o UserKnownHostsFile="$dir/kh_ssh_ca"
 grep -q "^AUTH OK $user publickey-hostbound\$" "$dir/server.out" \
   || { fail "ssh with host and user certificates"; cat "$dir/ssh.out" "$dir/server.out"; }
 # A certificate from another CA, or for another name: ssh refuses the host.
-run_ssh hk_${main} --auth-key "$dir/uk_${main}" --host-cert "$dir/hk_${main}-cert.pub" -- \
-  -o BatchMode=yes -i "$dir/uk_${main}" -o UserKnownHostsFile="$dir/kh_ssh_ca2"
+run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" --host-cert "$dir/hk_ed25519-cert.pub" -- \
+  -o BatchMode=yes -i "$dir/uk_ed25519" -o UserKnownHostsFile="$dir/kh_ssh_ca2"
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh trusted a host certificate from another CA"
-run_ssh hk_ecdsa --auth-key "$dir/uk_${main}" --host-cert "$dir/host-wrongname.cert.pub" -- \
-  -o BatchMode=yes -i "$dir/uk_${main}" -o UserKnownHostsFile="$dir/kh_ssh_ca"
+run_ssh hk_ecdsa --auth-key "$dir/uk_ed25519" --host-cert "$dir/host-wrongname.cert.pub" -- \
+  -o BatchMode=yes -i "$dir/uk_ed25519" -o UserKnownHostsFile="$dir/kh_ssh_ca"
 grep -q '^AUTH OK' "$dir/server.out" && fail "ssh trusted a host certificate for another name"
 sshopts=$saved_sshopts
 
 # Commands in session channels served by foxtrot, bulk data both ways with
 # rekeys, standard error, and exit status.
-SSH_CMD="echo hello world" run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- -o BatchMode=yes -i "$dir/uk_${main}"
+SSH_CMD="echo hello world" run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes -i "$dir/uk_ed25519"
 grep -q '^hello world$' "$dir/ssh.out" || { fail "ssh exec echo"; cat "$dir/ssh.out" "$dir/server.out"; }
-SSH_CMD="exit 5" run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- -o BatchMode=yes -i "$dir/uk_${main}"
+SSH_CMD="exit 5" run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes -i "$dir/uk_ed25519"
 grep -q '^EXEC exit 5$' "$dir/server.out" || fail "ssh exec exit 5: not run"
-SSH_CMD="stderr oops" run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- -o BatchMode=yes -i "$dir/uk_${main}"
+SSH_CMD="stderr oops" run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes -i "$dir/uk_ed25519"
 grep -q '^oops' "$dir/ssh.out" || fail "ssh exec stderr"
 head -c 3000000 /dev/urandom > "$dir/big.bin"
-SSH_CMD=cat SSH_IN="$dir/big.bin" SSH_OUT="$dir/big.out" run_ssh hk_${main} \
-  --auth-key "$dir/uk_${main}" --rekey-bytes 700000 -- -o BatchMode=yes -i "$dir/uk_${main}"
+SSH_CMD=cat SSH_IN="$dir/big.bin" SSH_OUT="$dir/big.out" run_ssh hk_ed25519 \
+  --auth-key "$dir/uk_ed25519" --rekey-bytes 700000 -- -o BatchMode=yes -i "$dir/uk_ed25519"
 cmp -s "$dir/big.bin" "$dir/big.out" || { fail "ssh cat roundtrip of 3 MB with rekeys"; ls -l "$dir/big.out"; cat "$dir/server.out"; }
-SSH_CMD="bytes 5000000" SSH_OUT="$dir/bytes.out" run_ssh hk_${main} \
-  --auth-key "$dir/uk_${main}" -- -o BatchMode=yes -i "$dir/uk_${main}"
+SSH_CMD="bytes 5000000" SSH_OUT="$dir/bytes.out" run_ssh hk_ed25519 \
+  --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes -i "$dir/uk_ed25519"
 [ "$(wc -c < "$dir/bytes.out" | tr -d ' ')" = 5000000 ] || fail "ssh bytes 5000000"
 # SFTP served by foxtrot to OpenSSH's sftp client, over a directory.
 mkdir "$dir/sroot" "$dir/local"
@@ -879,13 +880,13 @@ get ../../../../etc/passwd $dir/local/escape
 EOT
 sport=$(pick_port)
 : > "$dir/server.out"
-"$SERVER" "$dir/hk_${main}" "$sport" --auth-key "$dir/uk_${main}" --sftp-root "$dir/sroot" \
+"$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" --sftp-root "$dir/sroot" \
   --rekey-bytes 5000000 > "$dir/server.out" 2>&1 &
 server_pid=$!
 i=0
 while [ $i -lt 30 ] && ! grep -q READY "$dir/server.out" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 # shellcheck disable=SC2086
-"$TIMEOUT" 120 sftp $sshopts -o BatchMode=yes -i "$dir/uk_${main}" -P "$sport" -b "$dir/batch" \
+"$TIMEOUT" 120 sftp $sshopts -o BatchMode=yes -i "$dir/uk_ed25519" -P "$sport" -b "$dir/batch" \
   "$user@127.0.0.1" > "$dir/sftp.out" 2>&1
 sleep 0.3
 kill "$server_pid" 2>/dev/null
@@ -908,14 +909,14 @@ grep -qi 'unsupported\|not supported\|Couldn' "$dir/sftp.out" && { fail "sftp ex
 if command -v scp >/dev/null 2>&1; then
   sport=$(pick_port)
   : > "$dir/server.out"
-  "$SERVER" "$dir/hk_${main}" "$sport" --auth-key "$dir/uk_${main}" --sftp-root "$dir/sroot" \
+  "$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" --sftp-root "$dir/sroot" \
     > "$dir/server.out" 2>&1 &
   server_pid=$!
   i=0
   while [ $i -lt 30 ] && ! grep -q READY "$dir/server.out" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
   rm -f "$dir/local/scp.copy"
   # shellcheck disable=SC2086
-  "$TIMEOUT" 60 scp -s $sshopts -o BatchMode=yes -i "$dir/uk_${main}" -P "$sport" \
+  "$TIMEOUT" 60 scp -s $sshopts -o BatchMode=yes -i "$dir/uk_ed25519" -P "$sport" \
     "$user@127.0.0.1:~/small.txt" "$dir/local/scp.copy" > "$dir/scp.out" 2>&1
   sleep 0.3
   kill "$server_pid" 2>/dev/null
@@ -930,14 +931,14 @@ fi
 if command -v python3 >/dev/null 2>&1; then
   sport=$(pick_port)
   : > "$dir/server.out"
-  "$SERVER" "$dir/hk_${main}" "$sport" --auth-key "$dir/uk_${main}" > "$dir/server.out" 2>&1 &
+  "$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" > "$dir/server.out" 2>&1 &
   server_pid=$!
   i=0
   while [ $i -lt 30 ] && ! grep -q READY "$dir/server.out" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
   lport=$((sport + 1000))
   rport=$((sport + 2000))
   # shellcheck disable=SC2086
-  $SSH $sshopts -o BatchMode=yes -o ExitOnForwardFailure=yes -i "$dir/uk_${main}" \
+  $SSH $sshopts -o BatchMode=yes -o ExitOnForwardFailure=yes -i "$dir/uk_ed25519" \
     -N -L "$lport:echo.example:7" -R "$rport:localhost:9" -p "$sport" \
     "$user@127.0.0.1" > "$dir/fwd.out" 2>&1 &
   fwd_pid=$!
@@ -995,13 +996,13 @@ EOT
   i=0; while [ $i -lt 30 ] && [ ! -e "$dir/sl-target.sock.ready" ]; do sleep 0.1; i=$((i + 1)); done
   sport=$(pick_port)
   : > "$dir/server.out"
-  "$SERVER" "$dir/hk_${main}" "$sport" --auth-key "$dir/uk_${main}" --streamlocal-callback \
+  "$SERVER" "$dir/hk_ed25519" "$sport" --auth-key "$dir/uk_ed25519" --streamlocal-callback \
     > "$dir/server.out" 2>&1 &
   server_pid=$!
   i=0
   while [ $i -lt 30 ] && ! grep -q READY "$dir/server.out" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
   # shellcheck disable=SC2086
-  $SSH $sshopts -o BatchMode=yes -o ExitOnForwardFailure=yes -i "$dir/uk_${main}" \
+  $SSH $sshopts -o BatchMode=yes -o ExitOnForwardFailure=yes -i "$dir/uk_ed25519" \
     -N -L "$dir/sl-local.sock:/remote/x.sock" -R "/remote/y.sock:$dir/sl-target.sock" \
     -p "$sport" "$user@127.0.0.1" > "$dir/slfwd.out" 2>&1 &
   fwd_pid=$!
@@ -1039,14 +1040,14 @@ fi
 
 # Each cipher and key exchange OpenSSH can offer that foxtrot accepts.
 for c in $ciphers; do
-  run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- -o BatchMode=yes \
-    -i "$dir/uk_${main}" -o Ciphers=$c
+  run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes \
+    -i "$dir/uk_ed25519" -o Ciphers=$c
   grep -q "^KEX .* $c " "$dir/server.out" || fail "server cipher $c: not negotiated"
   grep -q '^AUTH OK' "$dir/server.out" || fail "ssh cipher $c"
 done
 for k in $kexes; do
-  run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- -o BatchMode=yes \
-    -i "$dir/uk_${main}" -o KexAlgorithms=$k
+  run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes \
+    -i "$dir/uk_ed25519" -o KexAlgorithms=$k
   grep -q '^AUTH OK' "$dir/server.out" || { fail "ssh kex $k"; cat "$dir/ssh.out"; }
 done
 run_ssh hk_rsa --auth-key "$dir/uk_rsa" -- -o BatchMode=yes -i "$dir/uk_rsa" \
@@ -1061,8 +1062,8 @@ for opt in "-o Ciphers=aes128-ctr" "-o Ciphers=aes256-cbc" \
            "-o HostKeyAlgorithms=ecdsa-sha2-nistp521 -o KexAlgorithms=ecdh-sha2-nistp256" \
            "-o HostKeyAlgorithms=ssh-rsa"; do
   # shellcheck disable=SC2086
-  run_ssh hk_${main} --auth-key "$dir/uk_${main}" -- -o BatchMode=yes \
-    -i "$dir/uk_${main}" $opt
+  run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes \
+    -i "$dir/uk_ed25519" $opt
   # The server ended the exchange itself, having established nothing.
   grep -q '^CLOSED -' "$dir/server.out" \
     || { fail "ssh $opt: not refused by the server"; cat "$dir/ssh.out" "$dir/server.out"; }
@@ -1074,18 +1075,12 @@ if [ "$profile" = fips ]; then
   for opt in "-o Ciphers=chacha20-poly1305@openssh.com" \
              "-o KexAlgorithms=curve25519-sha256"; do
     # shellcheck disable=SC2086
-    run_ssh hk_$main --auth-key "$dir/uk_$main" -- -o BatchMode=yes \
-      -i "$dir/uk_$main" $opt
+    run_ssh hk_ed25519 --auth-key "$dir/uk_ed25519" -- -o BatchMode=yes \
+      -i "$dir/uk_ed25519" $opt
     grep -q '^CLOSED -' "$dir/server.out" \
       || { fail "ssh $opt: not refused by the server"; cat "$dir/ssh.out" "$dir/server.out"; }
     grep -q '^KEX ' "$dir/server.out" && fail "ssh $opt: transport established"
   done
-  # An Ed25519 user key does not authenticate, listed as the server may have
-  # it.
-  $SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/edkey" || exit 99
-  run_ssh hk_$main --auth-key "$dir/edkey" -- -o BatchMode=yes -i "$dir/edkey"
-  grep -q '^KEX ' "$dir/server.out" || fail "ssh with an Ed25519 key: no transport"
-  grep -q '^AUTH OK' "$dir/server.out" && fail "ssh authenticated with an Ed25519 key"
 fi
 
 if [ $fails -ne 0 ]; then

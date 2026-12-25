@@ -31,7 +31,6 @@
 #include "fuzz-common.h"
 
 static gf_key *hostkey, *hostpub;
-static enum gf_sigalg host_alg;
 
 /* The answer the transport is waiting for, if any.  */
 static int later, asked;
@@ -44,13 +43,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
   (void) argc;
   (void) argv;
   gf_crypto_start (GF_CRYPTO_DEFAULT);
-  /* The FIPS profile has no Ed25519.  */
-  if (gf_crypto_active_profile () == GF_CRYPTO_FIPS)
-    host_alg = GF_SIG_ECDSA_NISTP256;
-  else
-    host_alg = GF_SIG_ED25519;
-  if (gf_key_generate (&hostkey, host_alg == GF_SIG_ED25519
-                       ? GF_KEY_ED25519 : GF_KEY_ECDSA_P256, 0) != GF_OK)
+  if (gf_key_generate (&hostkey, GF_KEY_ED25519, 0) != GF_OK)
     abort ();
   {
     size_t n;
@@ -113,7 +106,7 @@ answer (gf_conn *c, int server, uint64_t now)
   asked = 0;
   if (!server)
     (void) gf_conn_host_key_respond (c, now, GF_HOSTKEY_TRUST);
-  else if (gf_key_sign (hostkey, host_alg, to_sign, to_sign_len, sig,
+  else if (gf_key_sign (hostkey, GF_SIG_ED25519, to_sign, to_sign_len, sig,
                         sizeof sig, &n) != GF_OK)
     abort ();
   else

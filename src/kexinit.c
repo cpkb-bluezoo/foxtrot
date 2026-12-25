@@ -151,8 +151,7 @@ gf_kexinit_make (uint8_t *buf, size_t cap, size_t *len, int server,
       const char *name = gf_sigalg_name (sig[i]);
 
       /* A security key signs on a token for a user; a host has none.  */
-      if (name == NULL || gf_sigalg_is_user_only (sig[i])
-          || !gfi_sigalg_allowed (sig[i]))
+      if (name == NULL || gf_sigalg_is_user_only (sig[i]))
         return GF_ERR_UNSUPPORTED;
       if ((r = append (list, &n, name)) != GF_OK)
         return r;

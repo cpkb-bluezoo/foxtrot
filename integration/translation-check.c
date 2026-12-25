@@ -148,18 +148,13 @@ main (int argc, char **argv)
     return 99;
   /* The control: if this one fails, the catalogue is not being read.  */
   expect ("status", gf_strerror (GF_ERR_AUTH));
-  /* The vectors' certificates are signed with Ed25519, which the FIPS
-     profile cannot check.  The messages are the same in either profile.  */
-  if (gf_crypto_active_profile () != GF_CRYPTO_FIPS)
-    {
-      certificate ("certificate early", vec_ed_user_cert, GF_CERT_USER,
-                   1500000000u);
-      certificate ("certificate expired", vec_expired_cert, GF_CERT_USER, NOW);
-      certificate ("certificate of the wrong type", vec_ed_user_cert,
-                   GF_CERT_HOST, NOW);
-      certificate ("certificate with an unknown option",
-                   vec_unknown_critical_cert, GF_CERT_USER, NOW);
-    }
+  certificate ("certificate early", vec_ed_user_cert, GF_CERT_USER,
+               1500000000u);
+  certificate ("certificate expired", vec_expired_cert, GF_CERT_USER, NOW);
+  certificate ("certificate of the wrong type", vec_ed_user_cert,
+               GF_CERT_HOST, NOW);
+  certificate ("certificate with an unknown option",
+               vec_unknown_critical_cert, GF_CERT_USER, NOW);
 # ifdef HAVE_X509
   chains ();
 # endif

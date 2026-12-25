@@ -30,7 +30,6 @@
 #include <foxtrot/key.h>
 
 #include "tst-util.h"
-#include "tst-resign.h"
 #include "vectors-sk.h"
 #include "vectors-skfile.h"
 
@@ -44,7 +43,7 @@ blob_key (const char *hex)
 {
   static uint8_t b[BLOBMAX];
   gf_key *k = NULL;
-  size_t n = tst_cert_blob (hex, b, sizeof b);
+  size_t n = tst_unhex (hex, b, sizeof b);
 
   CHECK_EQ (gf_key_from_blob (&k, b, n), GF_OK);
   return k;
@@ -98,10 +97,7 @@ test_keys (void)
       app = gf_key_application (k, &al);
       CHECK (app != NULL && al == strlen (v[i].app) && memcmp (app, v[i].app, al) == 0);
       a = gf_key_sigalgs (k, &na);
-      if (tst_fips () && v[i].alg == GF_SIG_SK_ED25519)
-        CHECK_EQ (na, 0);
-      else
-        CHECK (na == 1 && a[0] == v[i].alg);
+      CHECK (na == 1 && a[0] == v[i].alg);
       CHECK_EQ (gf_key_fingerprint (k, fp, sizeof fp), GF_OK);
       CHECK (strncmp (fp, "SHA256:", 7) == 0);
       /* The text form, as ssh-keygen wrote it.  */
@@ -148,19 +144,6 @@ test_verify (void)
 
       if (k == NULL)
         continue;
-      if (tst_fips () && v[i].alg == GF_SIG_SK_ED25519)
-        {
-          /* FIPS has no Ed25519: not even a genuine signature is checked.  */
-          CHECK_EQ (verify (k, v[i].alg, v[i].up, msg, msglen, NULL, NULL),
-                    GF_ERR_UNSUPPORTED);
-          n = tst_unhex (v[i].up, sig, sizeof sig);
-          CHECK_EQ (gf_key_verify (k, v[i].alg, msg, msglen, sig, n),
-                    GF_ERR_UNSUPPORTED);
-          CHECK (gf_key_sign (k, v[i].alg, msg, msglen, bad, sizeof bad, &n)
-                 != GF_OK);
-          gf_key_free (k);
-          continue;
-        }
       /* Signed by the token: its flags and counter come out.  */
       CHECK_EQ (verify (k, v[i].alg, v[i].up, msg, msglen, &flags, &counter), GF_OK);
       CHECK_EQ (flags, GF_SK_USER_PRESENT);
@@ -239,50 +222,25 @@ test_verify (void)
     if (swapped != NULL)
       {
         CHECK_EQ (verify (swapped, GF_SIG_SK_ED25519, vec_sk_ed_sig_up, msg, msglen,
-                          NULL, NULL),
-                  tst_fips () ? GF_ERR_UNSUPPORTED : GF_ERR_HOSTKEY);
+                          NULL, NULL), GF_ERR_HOSTKEY);
         CHECK (!gf_key_equal (swapped, ed));
       }
     gf_key_free (swapped);
     gf_key_free (ed);
     gf_key_free (app);
   }
-  /* The same in FIPS with the P-256 key, whose signature is checked there.  */
-  if (tst_fips ())
-    {
-      static uint8_t b[BLOBMAX], other[BLOBMAX];
-      size_t n = tst_unhex (vec_sk_p256_blob, b, sizeof b);
-      gf_key *swapped = NULL;
-      gf_writer w;
-
-      CHECK (n > 4 + 34 + 4 + 8 + 4 + 65);
-      gf_writer_init (&w, other, sizeof other);
-      gf_wr_cstring (&w, "sk-ecdsa-sha2-nistp256@openssh.com");
-      gf_wr_cstring (&w, "nistp256");
-      gf_wr_string (&w, b + 4 + 34 + 4 + 8 + 4, 65);
-      gf_wr_string (&w, "ssh:foxtrot", 11);
-      CHECK_EQ (gf_key_from_blob (&swapped, other, w.len), GF_OK);
-      if (swapped != NULL)
-        CHECK_EQ (verify (swapped, GF_SIG_SK_ECDSA_NISTP256, vec_sk_p256_sig_up,
-                          msg, msglen, NULL, NULL), GF_ERR_HOSTKEY);
-      gf_key_free (swapped);
-    }
   /* A plain key has no security key algorithm.  */
   {
     gf_key *plain = NULL;
     static uint8_t sig[BLOBMAX];
-    size_t n = tst_unhex (tst_fips () ? vec_sk_p256_sig_up : vec_sk_ed_sig_up,
-                          sig, sizeof sig);
-    enum gf_sigalg alg = tst_fips () ? GF_SIG_SK_ECDSA_NISTP256
-      : GF_SIG_SK_ED25519;
+    size_t n = tst_unhex (vec_sk_ed_sig_up, sig, sizeof sig);
 
-    CHECK_EQ (gf_key_generate (&plain, tst_fips () ? GF_KEY_ECDSA_P256
-                               : GF_KEY_ED25519, 0), GF_OK);
-    CHECK_EQ (gf_key_verify (plain, alg, msg, msglen, sig, n),
+    CHECK_EQ (gf_key_generate (&plain, GF_KEY_ED25519, 0), GF_OK);
+    CHECK_EQ (gf_key_verify (plain, GF_SIG_SK_ED25519, msg, msglen, sig, n),
               GF_ERR_UNSUPPORTED);
-    CHECK_EQ (gf_key_verify_sk (plain, alg, msg, msglen, sig, n,
+    CHECK_EQ (gf_key_verify_sk (plain, GF_SIG_SK_ED25519, msg, msglen, sig, n,
                                 NULL, NULL), GF_ERR_UNSUPPORTED);
-    CHECK_EQ (gf_key_sign (plain, alg, msg, msglen, sig, sizeof sig, &n),
+    CHECK_EQ (gf_key_sign (plain, GF_SIG_SK_ED25519, msg, msglen, sig, sizeof sig, &n),
               GF_ERR_UNSUPPORTED);
     CHECK (!gf_key_is_security_key (plain));
     CHECK (gf_key_application (plain, &n) == NULL);
@@ -807,14 +765,11 @@ test_certificates (void)
   CHECK (strcmp (gf_key_type_name (ed), "sk-ssh-ed25519-cert-v01@openssh.com") == 0);
   CHECK (strcmp (gf_key_type_name (p), "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com") == 0);
   a = gf_key_sigalgs (ed, &na);
-  if (tst_fips ())
-    CHECK_EQ (na, 0);
-  else
-    CHECK (na == 1 && a[0] == GF_SIG_SK_ED25519_CERT);
+  CHECK (na == 1 && a[0] == GF_SIG_SK_ED25519_CERT);
   a = gf_key_sigalgs (p, &na);
   CHECK (na == 1 && a[0] == GF_SIG_SK_ECDSA_NISTP256_CERT);
   CHECK_EQ (gf_key_certificate_info (ed, &ci), GF_OK);
-  CHECK (gf_key_equal (ci.ca, tst_fips () ? tst_fips_ca () : ca));
+  CHECK (gf_key_equal (ci.ca, ca));
   CHECK (gf_cert_has_principal (ed, "alice", 5, 0));
   CHECK_EQ (gf_cert_check (ed, GF_CERT_USER, 1700000000, NULL), GF_OK);
   CHECK_EQ (gf_cert_critical_option (ed, "verify-required", &v), 0);
@@ -829,39 +784,20 @@ test_certificates (void)
   }
   /* The token's signature verifies under the certificate algorithm, and not
      under the plain one.  */
-  if (!tst_fips ())
-    {
-      CHECK_EQ (verify (ed, GF_SIG_SK_ED25519_CERT, vec_sk_ed_sig_up, msg, msglen, NULL, NULL),
-                GF_OK);
-      CHECK_EQ (verify (ed, GF_SIG_SK_ED25519, vec_sk_ed_sig_up, msg, msglen, NULL, NULL),
-                GF_ERR_UNSUPPORTED);
-      CHECK_EQ (verify (plain, GF_SIG_SK_ED25519_CERT, vec_sk_ed_sig_up, msg, msglen, NULL, NULL),
-                GF_ERR_UNSUPPORTED);
-      CHECK_EQ (verify (ed, GF_SIG_SK_ED25519_CERT, vec_sk_ed_sig_noup, msg, msglen, NULL, NULL),
-                GF_ERR_HOSTKEY);
-    }
-  else
-    {
-      gf_key *pplain = blob_key (vec_sk_p256_blob);
-
-      /* Ed25519's is refused; the P-256 one takes its place.  */
-      CHECK_EQ (verify (ed, GF_SIG_SK_ED25519_CERT, vec_sk_ed_sig_up, msg,
-                        msglen, NULL, NULL), GF_ERR_UNSUPPORTED);
-      CHECK_EQ (verify (p, GF_SIG_SK_ECDSA_NISTP256, vec_sk_p256_sig_up, msg,
-                        msglen, NULL, NULL), GF_ERR_UNSUPPORTED);
-      CHECK_EQ (verify (pplain, GF_SIG_SK_ECDSA_NISTP256_CERT,
-                        vec_sk_p256_sig_up, msg, msglen, NULL, NULL),
-                GF_ERR_UNSUPPORTED);
-      CHECK_EQ (verify (p, GF_SIG_SK_ECDSA_NISTP256_CERT, vec_sk_p256_sig_noup,
-                        msg, msglen, NULL, NULL), GF_ERR_HOSTKEY);
-      gf_key_free (pplain);
-    }
+  CHECK_EQ (verify (ed, GF_SIG_SK_ED25519_CERT, vec_sk_ed_sig_up, msg, msglen, NULL, NULL),
+            GF_OK);
+  CHECK_EQ (verify (ed, GF_SIG_SK_ED25519, vec_sk_ed_sig_up, msg, msglen, NULL, NULL),
+            GF_ERR_UNSUPPORTED);
+  CHECK_EQ (verify (plain, GF_SIG_SK_ED25519_CERT, vec_sk_ed_sig_up, msg, msglen, NULL, NULL),
+            GF_ERR_UNSUPPORTED);
+  CHECK_EQ (verify (ed, GF_SIG_SK_ED25519_CERT, vec_sk_ed_sig_noup, msg, msglen, NULL, NULL),
+            GF_ERR_HOSTKEY);
   CHECK_EQ (verify (p, GF_SIG_SK_ECDSA_NISTP256_CERT, vec_sk_p256_sig_up, msg, msglen,
                     NULL, NULL), GF_OK);
   /* Every byte of a certificate counts here too.  */
   {
     static uint8_t blob[BLOBMAX], copy[BLOBMAX];
-    size_t n = tst_cert_blob (vec_sk_ed_cert, blob, sizeof blob), i;
+    size_t n = tst_unhex (vec_sk_ed_cert, blob, sizeof blob), i;
     int bad = 0;
 
     for (i = 0; i < n; i++)
@@ -984,33 +920,24 @@ test_pack (void)
   rl = tst_unhex (vec_skf_ed_raw, raw, sizeof raw);
   wl = tst_unhex (vec_skf_ed_packed, want, sizeof want);
   CHECK_EQ (rl, 64);
-  if (tst_fips ())
-    {
-      CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, rl, &n), GF_ERR_UNSUPPORTED);
-      CHECK_EQ (gf_key_verify_sk (ed, GF_SIG_SK_ED25519, m, ml, want, wl, NULL,
-                                  NULL), GF_ERR_UNSUPPORTED);
-    }
-  else
-    {
-      CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, rl, &n), GF_OK);
-      CHECK (n == wl && memcmp (pk_out, want, wl) == 0);
-      CHECK_EQ (gf_key_verify_sk (ed, GF_SIG_SK_ED25519, m, ml, pk_out, n, &flags, &counter),
-                GF_OK);
-      CHECK_EQ (flags, VEC_SKF_FLAGS);
-      CHECK_EQ (counter, VEC_SKF_COUNTER);
-      /* Not 64 bytes; or a DER signature.  */
-      CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, 63, &n), GF_ERR_ENCODING);
-      CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, 0, &n), GF_ERR_ENCODING);
-      memcpy (bad, raw, rl);
-      bad[rl] = 0;
-      CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, bad, rl + 1, &n), GF_ERR_ENCODING);
-      /* A bad answer is packed all the same: the check is the key's.  */
-      memcpy (bad, raw, rl);
-      bad[10] ^= 1;
-      CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, bad, rl, &n), GF_OK);
-      CHECK_EQ (gf_key_verify_sk (ed, GF_SIG_SK_ED25519, m, ml, pk_out, n, NULL, NULL),
-                GF_ERR_HOSTKEY);
-    }
+  CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, rl, &n), GF_OK);
+  CHECK (n == wl && memcmp (pk_out, want, wl) == 0);
+  CHECK_EQ (gf_key_verify_sk (ed, GF_SIG_SK_ED25519, m, ml, pk_out, n, &flags, &counter),
+            GF_OK);
+  CHECK_EQ (flags, VEC_SKF_FLAGS);
+  CHECK_EQ (counter, VEC_SKF_COUNTER);
+  /* Not 64 bytes; or a DER signature.  */
+  CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, 63, &n), GF_ERR_ENCODING);
+  CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, 0, &n), GF_ERR_ENCODING);
+  memcpy (bad, raw, rl);
+  bad[rl] = 0;
+  CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, bad, rl + 1, &n), GF_ERR_ENCODING);
+  /* A bad answer is packed all the same: the check is the key's.  */
+  memcpy (bad, raw, rl);
+  bad[10] ^= 1;
+  CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, bad, rl, &n), GF_OK);
+  CHECK_EQ (gf_key_verify_sk (ed, GF_SIG_SK_ED25519, m, ml, pk_out, n, NULL, NULL),
+            GF_ERR_HOSTKEY);
 
   /* ECDSA: DER, whatever the sizes of r and s.  */
   for (i = 0; i < 3; i++)
@@ -1106,27 +1033,19 @@ test_pack (void)
   CHECK_EQ (gf_key_generate (&plain, GF_KEY_ED25519, 0), GF_OK);
   CHECK_EQ (pack (plain, GF_SIG_SK_ED25519, raw, rl, &n), GF_ERR_UNSUPPORTED);
   CHECK_EQ (pack (plain, GF_SIG_ED25519, raw, rl, &n), GF_ERR_UNSUPPORTED);
-  /* Room for it, to the byte.  In FIPS with the P-256 key.  */
-  {
-    const gf_key *k = tst_fips () ? p : ed;
-    enum gf_sigalg alg = tst_fips () ? GF_SIG_SK_ECDSA_NISTP256
-      : GF_SIG_SK_ED25519;
-
-    if (tst_fips ())
-      rl = tst_unhex (p256[0].der, raw, sizeof raw);
-    CHECK_EQ (pack (k, alg, raw, rl, &n), GF_OK);
-    CHECK_EQ (gf_sk_signature_pack (k, alg, raw, rl, 1, 1, pk_out,
-                                    n - 1, &wl), GF_ERR_BUFSIZE);
-    CHECK_EQ (gf_sk_signature_pack (k, alg, raw, rl, 1, 1, pk_out, n,
-                                    &wl), GF_OK);
-    CHECK (wl == n);
-    CHECK_EQ (gf_sk_signature_pack (NULL, alg, raw, rl, 1, 1, pk_out, n,
-                                    &wl), GF_ERR_INVAL);
-    CHECK_EQ (gf_sk_signature_pack (k, alg, NULL, rl, 1, 1, pk_out, n,
-                                    &wl), GF_ERR_INVAL);
-    CHECK_EQ (gf_sk_signature_pack (k, alg, raw, rl, 1, 1, pk_out, n,
-                                    NULL), GF_ERR_INVAL);
-  }
+  /* Room for it, to the byte.  */
+  CHECK_EQ (pack (ed, GF_SIG_SK_ED25519, raw, rl, &n), GF_OK);
+  CHECK_EQ (gf_sk_signature_pack (ed, GF_SIG_SK_ED25519, raw, rl, 1, 1, pk_out,
+                                  n - 1, &wl), GF_ERR_BUFSIZE);
+  CHECK_EQ (gf_sk_signature_pack (ed, GF_SIG_SK_ED25519, raw, rl, 1, 1, pk_out, n,
+                                  &wl), GF_OK);
+  CHECK (wl == n);
+  CHECK_EQ (gf_sk_signature_pack (NULL, GF_SIG_SK_ED25519, raw, rl, 1, 1, pk_out, n,
+                                  &wl), GF_ERR_INVAL);
+  CHECK_EQ (gf_sk_signature_pack (ed, GF_SIG_SK_ED25519, NULL, rl, 1, 1, pk_out, n,
+                                  &wl), GF_ERR_INVAL);
+  CHECK_EQ (gf_sk_signature_pack (ed, GF_SIG_SK_ED25519, raw, rl, 1, 1, pk_out, n,
+                                  NULL), GF_ERR_INVAL);
   gf_key_free (plain);
   gf_key_free (ed);
   gf_key_free (p);
@@ -1144,6 +1063,5 @@ main (void)
   test_handle ();
   test_pack ();
   test_certificates ();
-  tst_fips_ca_free ();
   TST_DONE ();
 }

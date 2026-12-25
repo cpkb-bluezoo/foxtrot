@@ -105,9 +105,8 @@ profile as well, both check targets:
   GF_EXPECT_FIPS=1 make check     # built on a FIPS build of AWS-LC
 
 GF_EXPECT_FIPS makes test-fips fail, not skip, if the profile cannot run.
-A test that needs Ed25519, X25519 or ChaCha20-Poly1305 asks tst_fips() and
-checks the refusal instead; tests/tst-resign.h signs the vectors'
-certificates again with an ECDSA CA.
+A test that needs X25519 or ChaCha20-Poly1305 asks tst_fips() and checks the
+refusal instead.
 
 make check runs unit tests only (tests/): deterministic, in-process, with
 no sockets, files, child processes or wall clock (connections take the

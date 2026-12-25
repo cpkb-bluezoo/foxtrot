@@ -34,18 +34,10 @@
 #define NKEYS 4
 static gf_key *keys[NKEYS];	/* ed25519, p256, p384, rsa.  */
 
-/* The type of the first key, which most tests run on.  The FIPS profile has
-   no Ed25519, so there it is a second P-256 key.  */
-static enum gf_keytype
-first_type (void)
-{
-  return tst_fips () ? GF_KEY_ECDSA_P256 : GF_KEY_ED25519;
-}
-
 static void
 make_keys (void)
 {
-  CHECK_EQ (gf_key_generate (&keys[0], first_type (), 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&keys[0], GF_KEY_ED25519, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&keys[1], GF_KEY_ECDSA_P256, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&keys[2], GF_KEY_ECDSA_P384, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&keys[3], GF_KEY_RSA, 2048), GF_OK);
@@ -91,11 +83,11 @@ test_matrix (void)
   static const enum gf_cipher all_ciphers[] = {
     GF_CIPHER_CHACHA20_POLY1305, GF_CIPHER_AES256_GCM, GF_CIPHER_AES128_GCM
   };
-  static const enum gf_sigalg all_sigs[] = {
+  static const enum gf_sigalg sigs[] = {
     GF_SIG_ED25519, GF_SIG_ECDSA_NISTP256, GF_SIG_ECDSA_NISTP384,
     GF_SIG_RSA_SHA2_512, GF_SIG_RSA_SHA2_256
   };
-  /* The same lists as the FIPS profile has them.  */
+  /* The same key exchanges and ciphers as the FIPS profile has them.  */
   static const enum gf_kex fips_kexes[] = {
     GF_KEX_MLKEM768NISTP256_SHA256, GF_KEX_MLKEM1024NISTP384_SHA384,
     GF_KEX_ECDH_NISTP256_SHA256, GF_KEX_ECDH_NISTP384_SHA384
@@ -103,27 +95,20 @@ test_matrix (void)
   static const enum gf_cipher fips_ciphers[] = {
     GF_CIPHER_AES256_GCM, GF_CIPHER_AES128_GCM
   };
-  static const enum gf_sigalg fips_sigs[] = {
-    GF_SIG_ECDSA_NISTP256, GF_SIG_ECDSA_NISTP384, GF_SIG_RSA_SHA2_512,
-    GF_SIG_RSA_SHA2_256
-  };
   int fips = tst_fips ();
   const enum gf_kex *kexes = fips ? fips_kexes : all_kexes;
   const enum gf_cipher *ciphers = fips ? fips_ciphers : all_ciphers;
-  const enum gf_sigalg *sigs = fips ? fips_sigs : all_sigs;
   size_t nkexes = fips ? sizeof fips_kexes / sizeof fips_kexes[0]
                        : sizeof all_kexes / sizeof all_kexes[0];
   size_t nciphers = fips ? sizeof fips_ciphers / sizeof fips_ciphers[0]
                          : sizeof all_ciphers / sizeof all_ciphers[0];
-  size_t nsigs = fips ? sizeof fips_sigs / sizeof fips_sigs[0]
-                      : sizeof all_sigs / sizeof all_sigs[0];
   size_t k, c, s;
 
   for (k = 0; k < nkexes; k++)
     for (c = 0; c < nciphers; c++)
       {
         /* Cover the signature algorithms alongside, not as a full cube.  */
-        s = (k + c) % nsigs;
+        s = (k + c) % (sizeof sigs / sizeof sigs[0]);
         {
           struct pair p;
           gf_conn_config cc = config (0, 0), sc = config (1, 4);
@@ -501,11 +486,7 @@ test_tampered_exchange (void)
                      | pkt[ks + 2] << 8 | pkt[ks + 3]);
       sg = qs + 4 + ((size_t) pkt[qs] << 24 | pkt[qs + 1] << 16
                      | pkt[qs + 2] << 8 | pkt[qs + 3]);
-      /* A byte of the host key's value and one of the signature's: the
-         ECDSA blobs of the FIPS profile have more in front of them than the
-         Ed25519 ones.  */
-      off = t == 0 ? ks + 4 + (tst_fips () ? 59 : 20)
-            : t == 1 ? qs + 4 + 3 : sg + 4 + (tst_fips () ? 40 : 30);
+      off = t == 0 ? ks + 4 + 20 : t == 1 ? qs + 4 + 3 : sg + 4 + 30;
       CHECK (sg + 4 + 10 < 4 + pl - padlen);
       pkt[off] ^= 0x10;
       pump (&p, 0);
@@ -529,7 +510,7 @@ test_rekey_key_change (void)
   gf_key *other = NULL, *hk[1];
   gf_conn_config cc = config (0, 0), sc = config (1, 1);
 
-  CHECK_EQ (gf_key_generate (&other, first_type (), 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&other, GF_KEY_ED25519, 0), GF_OK);
   hk[0] = keys[0];
   sc.host_keys = hk;
   CHECK_EQ (pair_new (&p, &cc, &sc), GF_OK);
@@ -559,21 +540,14 @@ test_services_and_extensions (void)
   expect_established (&p);
   /* EXT_INFO: the server's user key algorithms.  */
   CHECK (strstr (p.cl.extension, "server-sig-algs=") != NULL);
-  if (!tst_fips ())
-    CHECK (strstr (p.cl.extension, "ssh-ed25519") != NULL);
-  else
-    {
-      CHECK (strstr (p.cl.extension, "ecdsa-sha2-nistp256") != NULL);
-      CHECK (strstr (p.cl.extension, "ed25519") == NULL);
-    }
+  CHECK (strstr (p.cl.extension, "ssh-ed25519") != NULL);
   CHECK (strstr (p.cl.extension, "rsa-sha2-256") != NULL);
   CHECK (strstr (p.cl.extension, "ssh-rsa,") == NULL);
   /* Plain names only: a certificate is signed for with its key's algorithm,
      and the list is read that way by OpenSSH.  */
   CHECK (strstr (p.cl.extension, "cert") == NULL);
   /* And the two security keys, which users have and hosts do not.  */
-  if (!tst_fips ())
-    CHECK (strstr (p.cl.extension, "sk-ssh-ed25519@openssh.com") != NULL);
+  CHECK (strstr (p.cl.extension, "sk-ssh-ed25519@openssh.com") != NULL);
   CHECK (strstr (p.cl.extension, "sk-ecdsa-sha2-nistp256@openssh.com") != NULL);
 
   CHECK_EQ (gf_conn_request_service (p.sv.c, tst_now, "ssh-userauth"),
@@ -851,7 +825,7 @@ test_sign_answers (void)
   {
     gf_key *other = NULL;
 
-    CHECK_EQ (gf_key_generate (&other, first_type (), 0), GF_OK);
+    CHECK_EQ (gf_key_generate (&other, GF_KEY_ED25519, 0), GF_OK);
     CHECK_EQ (end_sign_answer (&p.sv, other), GF_ERR_CRYPTO);
     gf_key_free (other);
   }

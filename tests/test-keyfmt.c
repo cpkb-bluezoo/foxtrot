@@ -71,14 +71,6 @@ check_private (const gf_key *k, const gf_key *want, const char *what)
       return;
     }
   algs = gf_key_sigalgs (k, &na);
-  if (tst_fips () && gf_key_type (k) == GF_KEY_ED25519)
-    {
-      /* Read, and held: the FIPS profile signs nothing with it.  */
-      CHECK_EQ (na, 0);
-      CHECK_EQ (gf_key_sign (k, GF_SIG_ED25519, msg, sizeof msg, sig,
-                             sizeof sig, &n), GF_ERR_UNSUPPORTED);
-      return;
-    }
   CHECK_EQ (gf_key_sign (k, algs[0], msg, sizeof msg, sig, sizeof sig, &n), GF_OK);
   CHECK_EQ (gf_key_verify (want, algs[0], msg, sizeof msg, sig, n), GF_OK);
 }

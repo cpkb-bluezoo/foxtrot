@@ -30,7 +30,7 @@
    manual gives the reasoning behind each choice.
 
    In the FIPS profile (crypto.h) the lists are shorter: no X25519, alone or
-   in a hybrid, no Ed25519 and no ChaCha20-Poly1305.  The *_from_name and
+   in a hybrid, and no ChaCha20-Poly1305.  The *_from_name and
    gf_policy_* functions below answer for the profile that is running.
 
    Algorithm names are the IANA SSH registry names (RFC 4250 section 4.6

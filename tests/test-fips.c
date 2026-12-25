@@ -31,8 +31,6 @@
 #include <foxtrot/kexinit.h>
 #include <foxtrot/packet.h>
 #include <foxtrot/key.h>
-#include <foxtrot/wire.h>
-#include <foxtrot/agent.h>
 
 #include "tst-util.h"
 
@@ -42,14 +40,6 @@ kex_approved (enum gf_kex k)
   return k == GF_KEX_MLKEM768NISTP256_SHA256
     || k == GF_KEX_MLKEM1024NISTP384_SHA384
     || k == GF_KEX_ECDH_NISTP256_SHA256 || k == GF_KEX_ECDH_NISTP384_SHA384;
-}
-
-static int
-sig_approved (enum gf_sigalg a)
-{
-  enum gf_sigalg base = gf_sigalg_base (a);
-
-  return base != GF_SIG_ED25519 && base != GF_SIG_SK_ED25519;
 }
 
 static void
@@ -65,14 +55,13 @@ test_policy (void)
   CHECK_EQ (n, 4);
   for (i = 0; i < n; i++)
     CHECK (kex_approved (kex[i]));
+  /* Every signature algorithm stays, Ed25519 among them (FIPS 186-5).  */
   sig = gf_policy_default_sigalgs (&n);
-  CHECK (n > 0);
-  for (i = 0; i < n; i++)
-    CHECK (sig_approved (sig[i]));
+  CHECK_EQ (n, 13);
+  CHECK_EQ (sig[0], GF_SIG_ED25519);
   sig = gf_policy_user_sigalgs (&n);
-  CHECK (n > 0);
-  for (i = 0; i < n; i++)
-    CHECK (sig_approved (sig[i]));
+  CHECK_EQ (n, 7);
+  CHECK_EQ (sig[0], GF_SIG_ED25519);
   ciph = gf_policy_default_ciphers (&n);
   CHECK_EQ (n, 2);
   for (i = 0; i < n; i++)
@@ -90,8 +79,7 @@ test_policy (void)
     {
       const char *name = gf_sigalg_name ((enum gf_sigalg) v);
 
-      CHECK_EQ (gf_sigalg_from_name (name, strlen (name)),
-                sig_approved ((enum gf_sigalg) v) ? v : 0);
+      CHECK_EQ (gf_sigalg_from_name (name, strlen (name)), v);
     }
   for (v = GF_CIPHER_CHACHA20_POLY1305; v <= GF_CIPHER_AES128_GCM; v++)
     {
@@ -126,8 +114,7 @@ test_kexinit (void)
   memset (&p, 0, sizeof p);
   p.sigalgs = ed;
   p.nsigalgs = 1;
-  CHECK_EQ (gf_kexinit_make (buf, sizeof buf, &n, 0, 1, &p),
-            GF_ERR_UNSUPPORTED);
+  CHECK_EQ (gf_kexinit_make (buf, sizeof buf, &n, 0, 1, &p), GF_OK);
   memset (&p, 0, sizeof p);
   p.ciphers = chacha;
   p.nciphers = 1;
@@ -237,6 +224,7 @@ test_keys (void)
     unsigned bits;
     enum gf_sigalg alg;
   } v[] = {
+    { GF_KEY_ED25519, 0, GF_SIG_ED25519 },
     { GF_KEY_ECDSA_P256, 0, GF_SIG_ECDSA_NISTP256 },
     { GF_KEY_ECDSA_P384, 0, GF_SIG_ECDSA_NISTP384 },
     { GF_KEY_RSA, 3072, GF_SIG_RSA_SHA2_512 }
@@ -244,7 +232,7 @@ test_keys (void)
   static const uint8_t msg[] = "a message";
   uint8_t sig[GF_SIG_MAX];
   gf_key *k = NULL;
-  size_t n, len, i;
+  size_t len, i;
 
   for (i = 0; i < sizeof v / sizeof v[0]; i++)
     {
@@ -257,67 +245,19 @@ test_keys (void)
       gf_key_free (k);
       k = NULL;
     }
-  /* An Ed25519 key can be held, and used for nothing.  */
+  /* A private key file is read with a test that its halves agree.  */
   CHECK_EQ (gf_key_generate (&k, GF_KEY_ED25519, 0), GF_OK);
   if (k != NULL)
     {
-      (void) gf_key_sigalgs (k, &n);
-      CHECK_EQ (n, 0);
-      CHECK_EQ (gf_key_sign (k, GF_SIG_ED25519, msg, sizeof msg, sig,
-                             sizeof sig, &len), GF_ERR_UNSUPPORTED);
-      memset (sig, 0, sizeof sig);
-      CHECK_EQ (gf_key_verify (k, GF_SIG_ED25519, msg, sizeof msg, sig, 83),
-                GF_ERR_UNSUPPORTED);
-      /* Written out and read back: it loads, though it cannot sign to prove
-         its halves agree.  */
-      {
-        static char pem[4096];
-        gf_key *back = NULL;
+      static char pem[4096];
+      gf_key *back = NULL;
 
-        CHECK_EQ (gf_key_to_openssh_private (k, pem, sizeof pem, &len), GF_OK);
-        CHECK_EQ (gf_key_from_openssh_private (&back, pem, len), GF_OK);
-        CHECK (back != NULL && gf_key_equal (back, k));
-        gf_key_free (back);
-      }
+      CHECK_EQ (gf_key_to_openssh_private (k, pem, sizeof pem, &len), GF_OK);
+      CHECK_EQ (gf_key_from_openssh_private (&back, pem, len), GF_OK);
+      CHECK (back != NULL && gf_key_equal (back, k));
+      gf_key_free (back);
       gf_key_free (k);
     }
-}
-
-/* The calls that only write a request or a signature for someone else to
-   make or check refuse Ed25519 too.  */
-static void
-test_elsewhere (void)
-{
-  static const uint8_t msg[] = "a message", raw[64];
-  uint8_t blob[128], out[512];
-  const uint8_t *kb;
-  gf_key *ed = NULL, *ec = NULL, *sk = NULL;
-  gf_writer w;
-  size_t n, len;
-
-  CHECK_EQ (gf_key_generate (&ed, GF_KEY_ED25519, 0), GF_OK);
-  CHECK_EQ (gf_key_generate (&ec, GF_KEY_ECDSA_P256, 0), GF_OK);
-  if (ed == NULL || ec == NULL)
-    return;
-  CHECK_EQ (gf_agent_sign_request (ed, GF_SIG_ED25519, msg, sizeof msg, out,
-                                   sizeof out, &len), GF_ERR_UNSUPPORTED);
-  CHECK_EQ (gf_agent_sign_request (ec, GF_SIG_ECDSA_NISTP256, msg, sizeof msg,
-                                   out, sizeof out, &len), GF_OK);
-
-  /* A security key's public half: the key on the token is Ed25519.  */
-  kb = gf_key_blob (ed, &n);
-  gf_writer_init (&w, blob, sizeof blob);
-  gf_wr_cstring (&w, "sk-ssh-ed25519@openssh.com");
-  gf_wr_string (&w, kb + n - 32, 32);
-  gf_wr_cstring (&w, "ssh:");
-  CHECK_EQ (gf_key_from_blob (&sk, blob, w.len), GF_OK);
-  if (sk != NULL)
-    CHECK_EQ (gf_sk_signature_pack (sk, GF_SIG_SK_ED25519, raw, sizeof raw, 1,
-                                    1, out, sizeof out, &len),
-              GF_ERR_UNSUPPORTED);
-  gf_key_free (sk);
-  gf_key_free (ed);
-  gf_key_free (ec);
 }
 
 int
@@ -337,6 +277,5 @@ main (void)
   test_kex ();
   test_ciphers ();
   test_keys ();
-  test_elsewhere ();
   TST_DONE ();
 }

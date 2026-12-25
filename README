@@ -147,9 +147,9 @@ ECDSA signatures are not deterministic.  The tests that check foxtrot
 against libgcrypt are built if it is installed.
 
 gf_crypto_start (GF_CRYPTO_FIPS) asks for the FIPS profile, which leaves out
-X25519, Ed25519 and ChaCha20-Poly1305; a crypto library already in FIPS mode,
-as a FIPS build of AWS-LC is, runs it whatever is asked.  It is not a claim
-of compliance.  See the manual, "Crypto libraries".
+X25519 and ChaCha20-Poly1305; a crypto library already in FIPS mode, as a
+FIPS build of AWS-LC is, runs it whatever is asked.  It is not a claim of
+compliance.  See the manual, "Crypto libraries".
 
 --with-x509=gnutls, =awslc or =no chooses the library for X.509 keys; the
 default is AWS-LC when it is the crypto library, and otherwise GnuTLS if it

@@ -35,7 +35,7 @@ endif
 TESTS = $(UNIT_TESTS)
 check_PROGRAMS = $(UNIT_TESTS)
 
-EXTRA_DIST = tst-util.h tst-pair.h tst-resign.h vectors-packet.h gen-packet-vectors.py \
+EXTRA_DIST = tst-util.h tst-pair.h vectors-packet.h gen-packet-vectors.py \
   vectors-key.h gen-key-vectors.py \
   vectors-kex.h gen-kex-vectors.py \
   vectors-cert.h gen-cert-vectors.py \

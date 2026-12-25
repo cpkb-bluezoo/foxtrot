@@ -39,14 +39,6 @@ hexbuf (const char *hex, uint8_t *out, size_t cap)
   return tst_unhex (hex, out, cap);
 }
 
-/* The FIPS profile holds an Ed25519 key, and signs and verifies nothing with
-   it.  */
-static int
-barred (enum gf_keytype type)
-{
-  return tst_fips () && type == GF_KEY_ED25519;
-}
-
 /* One key from ssh-keygen: parse, compare with its public blob and
    fingerprint, verify the independent signatures, and sign again.  */
 static void
@@ -86,19 +78,6 @@ check_vector_key (const char *priv, const char *blobhex, const char *fp,
     {
       size_t sn = hexbuf (sigs[i], sig, sizeof sig);
 
-      if (barred (type))
-        {
-          size_t na;
-
-          (void) gf_key_sigalgs (k, &na);
-          CHECK_EQ (na, 0);
-          CHECK_EQ (gf_key_verify (pub, algs[i], msg, msglen, sig, sn),
-                    GF_ERR_UNSUPPORTED);
-          CHECK_EQ (gf_key_sign (k, algs[i], msg, msglen, mysig,
-                                 sizeof mysig, &n), GF_ERR_UNSUPPORTED);
-          continue;
-        }
-
       /* Made by OpenSSL; we must accept it, and only for its own alg.  */
       CHECK_EQ (gf_key_verify (pub, algs[i], msg, msglen, sig, sn), GF_OK);
       sig[sn - 1] ^= 1;
@@ -126,10 +105,8 @@ check_vector_key (const char *priv, const char *blobhex, const char *fp,
     {
       CHECK (gf_key_equal (again, k));
       CHECK_EQ (gf_key_sign (again, algs[0], msg, msglen, mysig,
-                             sizeof mysig, &n),
-                barred (type) ? GF_ERR_UNSUPPORTED : GF_OK);
-      if (!barred (type))
-        CHECK_EQ (gf_key_verify (pub, algs[0], msg, msglen, mysig, n), GF_OK);
+                             sizeof mysig, &n), GF_OK);
+      CHECK_EQ (gf_key_verify (pub, algs[0], msg, msglen, mysig, n), GF_OK);
     }
   gf_key_free (again);
   gf_key_free (pub);
@@ -181,14 +158,6 @@ test_ed25519_rfc8032 (void)
   gf_writer_init (&w, sig, sizeof sig);
   gf_wr_cstring (&w, "ssh-ed25519");
   gf_wr_string (&w, rs, 64);
-  if (tst_fips ())
-    {
-      /* The rest is about how Ed25519 signatures are checked.  */
-      CHECK_EQ (gf_key_verify (k, GF_SIG_ED25519, (const uint8_t *) "", 0,
-                               sig, w.len), GF_ERR_UNSUPPORTED);
-      gf_key_free (k);
-      return;
-    }
   CHECK_EQ (gf_key_verify (k, GF_SIG_ED25519, (const uint8_t *) "", 0, sig,
                            w.len), GF_OK);
 
@@ -254,26 +223,9 @@ test_generate (void)
       if (k == NULL)
         continue;
       algs = gf_key_sigalgs (k, &na);
-      if (barred (types[t]))
-        CHECK_EQ (na, 0);
-      else
-        CHECK (na >= 1);
+      CHECK (na >= 1);
       b = gf_key_blob (k, &bn);
       CHECK_EQ (gf_key_from_blob (&pub, b, bn), GF_OK);
-      if (barred (types[t]))
-        {
-          gf_key *k2 = NULL;
-
-          CHECK_EQ (gf_key_sign (k, GF_SIG_ED25519, msg, msglen, sig,
-                                 sizeof sig, &n), GF_ERR_UNSUPPORTED);
-          /* Two keys differ all the same.  */
-          CHECK_EQ (gf_key_generate (&k2, types[t], 0), GF_OK);
-          CHECK (!gf_key_equal (k, k2));
-          gf_key_free (k2);
-          gf_key_free (pub);
-          gf_key_free (k);
-          continue;
-        }
       for (i = 0; i < na; i++)
         {
           CHECK_EQ (gf_key_sign (k, algs[i], msg, msglen, sig, sizeof sig,
@@ -306,15 +258,6 @@ test_generate (void)
                                 ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519,
                              msg, msglen, sig, sizeof sig, &n),
                 GF_ERR_UNSUPPORTED);
-      /* Ed25519 is refused to any key there: one the profile has.  */
-      if (tst_fips ())
-        {
-          enum gf_sigalg other_kind = types[t] == GF_KEY_RSA
-            ? GF_SIG_ECDSA_NISTP256 : GF_SIG_RSA_SHA2_256;
-
-          CHECK_EQ (gf_key_sign (k, other_kind, msg, msglen, sig, sizeof sig,
-                                 &n), GF_ERR_UNSUPPORTED);
-        }
       gf_key_free (pub);
       gf_key_free (k);
     }
@@ -326,6 +269,7 @@ test_generate (void)
      down.  */
   {
     gf_key *odd = NULL;
+
     int rc = gf_key_generate (&odd, GF_KEY_RSA, 2100);
 
     /* libgcrypt's FIPS mode makes only some sizes, and refuses the rest
@@ -565,9 +509,6 @@ test_signature_refusals (void)
   /* A signature algorithm that does not belong to the key.  */
   CHECK_EQ (gf_key_verify (k, GF_SIG_ED25519, msg, msglen, good, gn),
             GF_ERR_UNSUPPORTED);
-  if (tst_fips ())		/* Refused there for itself: one more.  */
-    CHECK_EQ (gf_key_verify (k, GF_SIG_ECDSA_NISTP256, msg, msglen, good, gn),
-              GF_ERR_UNSUPPORTED);
   gf_key_free (k);
 
   /* ECDSA with r or s zero, or not minimally encoded.  */

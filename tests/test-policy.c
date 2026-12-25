@@ -46,17 +46,15 @@ test_defaults (void)
   {
     const enum gf_sigalg *s = gf_policy_default_sigalgs (&n);
 
-    /* Five plain algorithms (four in the FIPS profile, without Ed25519),
-       the same as OpenSSH certificates, then the three X.509 ones.  */
-    const size_t plain = tst_fips () ? 4 : 5;
-
-    CHECK_EQ (n, 2 * plain + 3);
+    /* Five plain algorithms, the same five as OpenSSH certificates, then
+       the three X.509 ones.  */
+    CHECK_EQ (n, 13);
     for (i = 0; i < n; i++)
       {
         const char *name = gf_sigalg_name (s[i]);
 
-        CHECK_EQ (gf_sigalg_is_cert (s[i]), i >= plain && i < 2 * plain);
-        CHECK_EQ (gf_sigalg_is_x509 (s[i]), i >= 2 * plain);
+        CHECK_EQ (gf_sigalg_is_cert (s[i]), i >= 5 && i < 10);
+        CHECK_EQ (gf_sigalg_is_x509 (s[i]), i >= 10);
 
         CHECK (name != NULL);
         CHECK_EQ (gf_sigalg_from_name (name, strlen (name)), s[i]);
@@ -148,13 +146,6 @@ test_names_are_exact (void)
   CHECK_EQ (gf_cipher_from_name ("chacha20-poly1305@openssh.com\0x", 31), 0);
   CHECK_EQ (gf_sigalg_from_name ("ssh-ed25519\0", 12), 0);
   CHECK_EQ (gf_kex_from_name ("curve25519-sha256\0", 18), 0);
-  if (tst_fips ())
-    {
-      /* Those are unknown here anyway; the same with names that are not.  */
-      CHECK_EQ (gf_cipher_from_name ("aes256-gcm@openssh.com\0x", 24), 0);
-      CHECK_EQ (gf_sigalg_from_name ("ecdsa-sha2-nistp256\0", 20), 0);
-      CHECK_EQ (gf_kex_from_name ("ecdh-sha2-nistp256\0", 19), 0);
-    }
 #ifdef HAVE_SNTRUP761
   /* The OpenSSH name of the sntrup hybrid is the same method.  */
   CHECK_EQ (gf_kex_from_name ("sntrup761x25519-sha512", 22),
@@ -183,8 +174,7 @@ test_names_are_exact (void)
   CHECK (strcmp (gf_sigalg_key_type (GF_SIG_X509_ECDSA_NISTP384),
                  "x509v3-ecdsa-sha2-nistp384") == 0);
   /* Security keys: for users, never for a host.  */
-  CHECK_EQ (gf_sigalg_from_name ("sk-ssh-ed25519@openssh.com", 26),
-            tst_fips () ? 0 : GF_SIG_SK_ED25519);
+  CHECK_EQ (gf_sigalg_from_name ("sk-ssh-ed25519@openssh.com", 26), GF_SIG_SK_ED25519);
   CHECK_EQ (gf_sigalg_from_name ("sk-ecdsa-sha2-nistp256@openssh.com", 34),
             GF_SIG_SK_ECDSA_NISTP256);
   CHECK (gf_sigalg_is_user_only (GF_SIG_SK_ED25519));
@@ -196,30 +186,23 @@ test_names_are_exact (void)
   CHECK (strcmp (gf_sigalg_signature_name (GF_SIG_SK_ECDSA_NISTP256_CERT),
                  "sk-ecdsa-sha2-nistp256@openssh.com") == 0);
   {
-    size_t n, nd, i;
-    const enum gf_sigalg *d = gf_policy_default_sigalgs (&nd);
+    size_t n, i;
+    const enum gf_sigalg *d = gf_policy_default_sigalgs (&n);
     const enum gf_sigalg *u = gf_policy_user_sigalgs (&n);
 
     /* No host key list has one; the user list has the plain ones and the
-       two security keys (one in the FIPS profile), and nothing that is a
-       certificate.  */
-    CHECK_EQ (nd, tst_fips () ? 11 : 13);
-    for (i = 0; i < nd; i++)
+       two security keys, and nothing that is a certificate.  */
+    for (i = 0; i < 13; i++)
       CHECK (!gf_sigalg_is_user_only (d[i]));
-    CHECK_EQ (n, tst_fips () ? 5 : 7);
+    CHECK_EQ (n, 7);
     for (i = 0; i < n; i++)
       CHECK (!gf_sigalg_is_cert (u[i]));
-    if (tst_fips ())
-      CHECK_EQ (u[4], GF_SIG_SK_ECDSA_NISTP256);
-    else
-      {
-        CHECK_EQ (u[5], GF_SIG_SK_ED25519);
-        CHECK_EQ (u[6], GF_SIG_SK_ECDSA_NISTP256);
-      }
+    CHECK_EQ (u[5], GF_SIG_SK_ED25519);
+    CHECK_EQ (u[6], GF_SIG_SK_ECDSA_NISTP256);
   }
   /* Certificate algorithms.  */
   CHECK_EQ (gf_sigalg_from_name ("ssh-ed25519-cert-v01@openssh.com", 32),
-            tst_fips () ? 0 : GF_SIG_ED25519_CERT);
+            GF_SIG_ED25519_CERT);
   CHECK_EQ (gf_sigalg_from_name ("rsa-sha2-512-cert-v01@openssh.com", 33),
             GF_SIG_RSA_SHA2_512_CERT);
   CHECK (gf_sigalg_is_cert (GF_SIG_RSA_SHA2_256_CERT));
@@ -238,8 +221,9 @@ test_names_are_exact (void)
   CHECK (!gf_sigalg_matches_key_type (GF_SIG_RSA_SHA2_512_CERT, "ssh-rsa", 7));
 }
 
-/* The preference lists of the FIPS profile, in order, and what it leaves out
-   refused by name.  */
+/* The preference lists of the FIPS profile that are shorter, in order, and
+   what it leaves out refused by name.  Its signature algorithms are those of
+   the default profile.  */
 static void
 test_fips_lists (void)
 {
@@ -247,35 +231,15 @@ test_fips_lists (void)
     GF_KEX_MLKEM768NISTP256_SHA256, GF_KEX_MLKEM1024NISTP384_SHA384,
     GF_KEX_ECDH_NISTP256_SHA256, GF_KEX_ECDH_NISTP384_SHA384
   };
-  static const enum gf_sigalg sigs[] = {
-    GF_SIG_ECDSA_NISTP256, GF_SIG_ECDSA_NISTP384,
-    GF_SIG_RSA_SHA2_512, GF_SIG_RSA_SHA2_256,
-    GF_SIG_ECDSA_NISTP256_CERT, GF_SIG_ECDSA_NISTP384_CERT,
-    GF_SIG_RSA_SHA2_512_CERT, GF_SIG_RSA_SHA2_256_CERT,
-    GF_SIG_X509_ECDSA_NISTP256, GF_SIG_X509_ECDSA_NISTP384,
-    GF_SIG_X509_RSA2048_SHA256
-  };
-  static const enum gf_sigalg users[] = {
-    GF_SIG_ECDSA_NISTP256, GF_SIG_ECDSA_NISTP384,
-    GF_SIG_RSA_SHA2_512, GF_SIG_RSA_SHA2_256,
-    GF_SIG_SK_ECDSA_NISTP256
-  };
   static const enum gf_cipher ciphers[] = {
     GF_CIPHER_AES256_GCM, GF_CIPHER_AES128_GCM
   };
   const enum gf_kex *k;
-  const enum gf_sigalg *s;
   const enum gf_cipher *c;
   size_t n;
 
   k = gf_policy_default_kex (&n);
   CHECK (n == sizeof kex / sizeof kex[0] && memcmp (k, kex, sizeof kex) == 0);
-  s = gf_policy_default_sigalgs (&n);
-  CHECK (n == sizeof sigs / sizeof sigs[0]
-         && memcmp (s, sigs, sizeof sigs) == 0);
-  s = gf_policy_user_sigalgs (&n);
-  CHECK (n == sizeof users / sizeof users[0]
-         && memcmp (s, users, sizeof users) == 0);
   c = gf_policy_default_ciphers (&n);
   CHECK (n == sizeof ciphers / sizeof ciphers[0]
          && memcmp (c, ciphers, sizeof ciphers) == 0);
@@ -284,10 +248,6 @@ test_fips_lists (void)
   REFUSED (gf_kex_from_name, "mlkem768x25519-sha256");
   REFUSED (gf_kex_from_name, "sntrup761x25519-sha512");
   REFUSED (gf_kex_from_name, "sntrup761x25519-sha512@openssh.com");
-  REFUSED (gf_sigalg_from_name, "ssh-ed25519");
-  REFUSED (gf_sigalg_from_name, "ssh-ed25519-cert-v01@openssh.com");
-  REFUSED (gf_sigalg_from_name, "sk-ssh-ed25519@openssh.com");
-  REFUSED (gf_sigalg_from_name, "sk-ssh-ed25519-cert-v01@openssh.com");
   REFUSED (gf_cipher_from_name, "chacha20-poly1305@openssh.com");
 }
 

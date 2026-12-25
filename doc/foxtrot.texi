@@ -173,14 +173,12 @@ initializes libgcrypt itself; until then whatever needs it returns
 libgcrypt into its FIPS mode before it starts, and the library then offers and
 accepts less: the key exchanges are those on the NIST curves,
 @code{mlkem768nistp256-sha256}, @code{mlkem1024nistp384-sha384},
-@code{ecdh-sha2-nistp256} and @code{ecdh-sha2-nistp384}; signatures are ECDSA
-and RSA, without Ed25519; and the ciphers are the two AES-GCM ones, without
-ChaCha20-Poly1305.  A list of the application's own that names something left
-out is @code{GF_ERR_UNSUPPORTED}.  An Ed25519 key can still be loaded and
-written, but has no signature algorithm (@code{gf_key_sigalgs} gives none):
-a server with no other host key cannot start, and a certificate signed by an
-Ed25519 authority does not parse, since its signature cannot be checked.
-@code{gf_crypto_active_profile} says which profile is running.
+@code{ecdh-sha2-nistp256} and @code{ecdh-sha2-nistp384}; and the ciphers are
+the two AES-GCM ones, without ChaCha20-Poly1305.  Signature algorithms are
+those of the default profile: ECDSA, RSA and Ed25519, which FIPS 186-5
+approves.  A list of the application's own that names something left out is
+@code{GF_ERR_UNSUPPORTED}.  @code{gf_crypto_active_profile} says which
+profile is running.
 
 A crypto library that is in FIPS mode however it came to be (a system
 setting, the application, a FIPS build of AWS-LC) runs the FIPS profile

@@ -42,10 +42,6 @@
 static uint64_t now = EPOCH;
 static uint32_t chan_window;	/* For channels this test opens or accepts.  */
 static gf_key *hostkey, *userkey, *otherkey;
-static enum gf_sigalg host_alg;	/* What hostkey signs with.  */
-/* The certified key of the certificate tests, its user and host certificates
-   and their CA.  */
-static const char *cert_private, *cert_ca_blob, *user_cert, *host_cert;
 
 struct pipe
 {
@@ -677,7 +673,7 @@ host_sign_answer (struct node *x)
   uint8_t sig[GF_SIG_MAX];
   size_t n = 0;
 
-  CHECK_EQ (gf_key_sign (hostkey, host_alg, x->host_data,
+  CHECK_EQ (gf_key_sign (hostkey, GF_SIG_ED25519, x->host_data,
                          x->host_data_len, sig, sizeof sig, &n), GF_OK);
   return gf_session_host_sign_respond (x->s, sig, n);
 }
@@ -688,7 +684,7 @@ w_host_sign (void *u, const gf_key *key, enum gf_sigalg alg, gf_slice data)
   struct node *x = u;
 
   CHECK (!gf_key_has_private (key));
-  CHECK_EQ (alg, host_alg);
+  CHECK_EQ (alg, GF_SIG_ED25519);
   CHECK (data.len <= sizeof x->host_data);
   memcpy (x->host_data, data.data, data.len);
   x->host_data_len = data.len;
@@ -1558,37 +1554,6 @@ cert_of (const char *priv, const char *cert_hex)
   return both;
 }
 
-/* The certified key with a certificate signed now, which permits ALLOW.  The
-   FIPS profile takes nothing an Ed25519 CA signed, and the restricted
-   certificates of the vectors are all from one.  */
-static gf_key *
-signed_cert (unsigned allow)
-{
-  static const char *const principals[] = { "alice" };
-  gf_key *ca = NULL, *plain = NULL, *cert = NULL, *both = NULL;
-  gf_cert_spec s;
-
-  CHECK_EQ (gf_key_from_openssh_private (&ca, vec_ca_rsa_private,
-                                         strlen (vec_ca_rsa_private)), GF_OK);
-  CHECK_EQ (gf_key_from_openssh_private (&plain, cert_private,
-                                         strlen (cert_private)), GF_OK);
-  memset (&s, 0, sizeof s);
-  s.type = GF_CERT_USER;
-  s.serial = 1;
-  s.key_id = "restricted";
-  s.principals = principals;
-  s.nprincipals = 1;
-  s.valid_after = 1577836800;			/* 2020 to 2099.  */
-  s.valid_before = UINT64_C (4102358400);
-  s.allow = allow;
-  CHECK_EQ (gf_cert_sign (&cert, ca, plain, &s, 0), GF_OK);
-  CHECK_EQ (gf_key_with_certificate (plain, cert, &both), GF_OK);
-  gf_key_free (ca);
-  gf_key_free (plain);
-  gf_key_free (cert);
-  return both;
-}
-
 static void
 test_certificates (void)
 {
@@ -1596,13 +1561,13 @@ test_certificates (void)
   struct opts o;
   gf_key *ca = NULL, *ukey, *hkey;
   const gf_key *cas[1];
-  static uint8_t cab[512];
-  size_t n = tst_unhex (cert_ca_blob, cab, sizeof cab);
+  static uint8_t cab[256];
+  size_t n = tst_unhex (vec_ca_ed_blob, cab, sizeof cab);
 
   CHECK_EQ (gf_key_from_blob (&ca, cab, n), GF_OK);
   cas[0] = ca;
-  ukey = cert_of (cert_private, user_cert);
-  hkey = cert_of (cert_private, host_cert);
+  ukey = cert_of (vec_ed_private, vec_ed_user_cert);
+  hkey = cert_of (vec_ed_private, vec_ed_host_cert);
 
   memset (&o, 0, sizeof o);
   o.client_trusts = 1;
@@ -1683,18 +1648,16 @@ test_cert_permissions (void)
   {
     const char *cert;
     int pty, fwd;
-    unsigned allow;		/* The same, for signed_cert.  */
   } v[] = {
-    /* ssh-keygen's default: all of them.  */
-    { vec_ed_user_cert, 1, 1, GF_CERT_ALLOW_ALL },
-    { vec_noperm_cert, 0, 0, 0 },
-    { vec_pty_only_cert, 1, 0, GF_CERT_ALLOW_PTY },
-    { vec_fwd_only_cert, 0, 1, GF_CERT_ALLOW_PORT_FORWARDING }
+    { vec_ed_user_cert, 1, 1 },	/* ssh-keygen's default: all of them.  */
+    { vec_noperm_cert, 0, 0 },
+    { vec_pty_only_cert, 1, 0 },
+    { vec_fwd_only_cert, 0, 1 }
   };
   gf_key *ca = NULL;
   const gf_key *cas[1];
-  static uint8_t cab[512];
-  size_t n = tst_unhex (cert_ca_blob, cab, sizeof cab), i;
+  static uint8_t cab[256];
+  size_t n = tst_unhex (vec_ca_ed_blob, cab, sizeof cab), i;
 
   CHECK_EQ (gf_key_from_blob (&ca, cab, n), GF_OK);
   cas[0] = ca;
@@ -1702,9 +1665,7 @@ test_cert_permissions (void)
     {
       struct world w;
       struct opts o;
-      gf_key *ukey = !tst_fips () ? cert_of (cert_private, v[i].cert)
-                     : i == 0 ? cert_of (cert_private, user_cert)
-                     : signed_cert (v[i].allow);
+      gf_key *ukey = cert_of (vec_ed_private, v[i].cert);
       gf_chans *ch;
       uint32_t a, b;
       int opens, reqs, globals;
@@ -1868,10 +1829,10 @@ test_restrict (void)
 
   /* A certificate's own command cannot be changed.  */
   {
-    gf_key *ca = NULL, *ukey = cert_of (cert_private, user_cert);
+    gf_key *ca = NULL, *ukey = cert_of (vec_ed_private, vec_ed_user_cert);
     const gf_key *cas[1];
-    static uint8_t cab[512];
-    size_t n = tst_unhex (cert_ca_blob, cab, sizeof cab);
+    static uint8_t cab[256];
+    size_t n = tst_unhex (vec_ca_ed_blob, cab, sizeof cab);
 
     CHECK_EQ (gf_key_from_blob (&ca, cab, n), GF_OK);
     cas[0] = ca;
@@ -2045,40 +2006,12 @@ test_x509_host_keys (void)
 }
 #endif /* HAVE_X509 */
 
-/* Ed25519 keys and certificates.  The FIPS profile has no Ed25519: ECDSA
-   P-256 keys there, and the certificates of the vectors that an RSA CA
-   signed.  */
-static void
-choose_algorithms (void)
-{
-  if (tst_fips ())
-    {
-      host_alg = GF_SIG_ECDSA_NISTP256;
-      cert_private = vec_rsa_private;
-      cert_ca_blob = vec_ca_rsa_blob;
-      user_cert = vec_rsa_user_cert;
-      host_cert = vec_rsa_host_cert;
-    }
-  else
-    {
-      host_alg = GF_SIG_ED25519;
-      cert_private = vec_ed_private;
-      cert_ca_blob = vec_ca_ed_blob;
-      user_cert = vec_ed_user_cert;
-      host_cert = vec_ed_host_cert;
-    }
-}
-
 int
 main (void)
 {
-  enum gf_keytype type;
-
   gf_crypto_start (GF_CRYPTO_DEFAULT);
-  choose_algorithms ();
-  type = tst_fips () ? GF_KEY_ECDSA_P256 : GF_KEY_ED25519;
-  CHECK_EQ (gf_key_generate (&hostkey, type, 0), GF_OK);
-  CHECK_EQ (gf_key_generate (&userkey, type, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&hostkey, GF_KEY_ED25519, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&userkey, GF_KEY_ED25519, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&otherkey, GF_KEY_ECDSA_P256, 0), GF_OK);
   test_construction ();
   test_full_flow ();

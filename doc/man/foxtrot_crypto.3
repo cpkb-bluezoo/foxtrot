@@ -42,7 +42,7 @@ enum gf_crypto_profile
 };
 .fi
 .RS
-The set of algorithms the library runs.  The default is everything its policy lists.  FIPS is what a FIPS module may be asked for: it puts libgcrypt into its FIPS mode, leaves out ChaCha20\-Poly1305, X25519 (alone or in a hybrid) and Ed25519, and, with an X.509 library, needs that one in FIPS mode too.  A crypto library that is in FIPS mode, however it came to be (a system setting, the application, a FIPS build of AWS\-LC), always runs the FIPS profile whichever is asked for.
+The set of algorithms the library runs.  The default is everything its policy lists.  FIPS is what a FIPS module may be asked for: it puts libgcrypt into its FIPS mode, leaves out ChaCha20\-Poly1305 and X25519 (alone or in a hybrid), and, with an X.509 library, needs that one in FIPS mode too.  A crypto library that is in FIPS mode, however it came to be (a system setting, the application, a FIPS build of AWS\-LC), always runs the FIPS profile whichever is asked for.
 .RE
 .PP
 .nf

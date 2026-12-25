@@ -207,9 +207,8 @@ gf_key_equal (const gf_key *a, const gf_key *b)
     && memcmp (a->blob, b->blob, a->bloblen) == 0;
 }
 
-/* What a key of this kind can sign with.  */
-static const enum gf_sigalg *
-key_algs (const gf_key *k, size_t *n)
+const enum gf_sigalg *
+gf_key_sigalgs (const gf_key *k, size_t *n)
 {
   static const enum gf_sigalg ed[] = { GF_SIG_ED25519 };
   static const enum gf_sigalg p256[] = { GF_SIG_ECDSA_NISTP256 };
@@ -251,17 +250,6 @@ key_algs (const gf_key *k, size_t *n)
       *n = 2;
       return c ? rsa_c : rsa;
     }
-}
-
-const enum gf_sigalg *
-gf_key_sigalgs (const gf_key *k, size_t *n)
-{
-  const enum gf_sigalg *algs = key_algs (k, n);
-
-  /* A key has one kind of algorithm: the profile takes all or none.  */
-  if (!gfi_sigalg_allowed (algs[0]))
-    *n = 0;
-  return algs;
 }
 
 int
@@ -621,8 +609,7 @@ gf_key_sign (const gf_key *k, enum gf_sigalg alg, const uint8_t *data,
     return GF_ERR_INVAL;
   if (k->priv == NULL)
     return GF_ERR_INVAL;
-  if (!alg_fits_key (k, alg) || gf_sigalg_is_user_only (alg)
-      || !gfi_sigalg_allowed (alg))
+  if (!alg_fits_key (k, alg) || gf_sigalg_is_user_only (alg))
     return GF_ERR_UNSUPPORTED;	/* A token signs security keys, not us.  */
   signame = gf_sigalg_signature_name (alg);
   alg = gf_sigalg_base (alg);	/* A certificate signs as its key does.  */
@@ -732,7 +719,7 @@ verify_impl (const gf_key *k, enum gf_sigalg alg, const uint8_t *data,
 
   if (k == NULL || (data == NULL && len > 0) || sigblob == NULL)
     return GF_ERR_INVAL;
-  if (!alg_fits_key (k, alg) || !gfi_sigalg_allowed (alg))
+  if (!alg_fits_key (k, alg))
     return GF_ERR_UNSUPPORTED;
   signame = gf_sigalg_signature_name (alg);
   alg = gf_sigalg_base (alg);
@@ -906,8 +893,7 @@ gf_sk_signature_pack (const gf_key *k, enum gf_sigalg alg, const uint8_t *raw,
 
   if (k == NULL || raw == NULL || out == NULL || outlen == NULL)
     return GF_ERR_INVAL;
-  if (!gf_sigalg_is_user_only (alg) || !alg_fits_key (k, alg)
-      || !gfi_sigalg_allowed (alg))
+  if (!gf_sigalg_is_user_only (alg) || !alg_fits_key (k, alg))
     return GF_ERR_UNSUPPORTED;
   alg = gf_sigalg_base (alg);
   if (alg == GF_SIG_SK_ED25519)
@@ -1098,18 +1084,6 @@ import_private (gf_key *k, const struct gfb_parts *pp)
       && (magnitude_cmp (pp->p, unit) <= 0 || magnitude_cmp (pp->q, unit) <= 0
           || magnitude_cmp (pp->p, pp->q) == 0))
     return GF_ERR_ENCODING;
-  /* An Ed25519 seed decides its public key, so the two are compared: in the
-     FIPS profile the key cannot sign for selftest to find out.  */
-  if (k->type == GF_KEY_ED25519)
-    {
-      uint8_t pk[ED_LEN];
-      int rc = gfb_ed25519_public (pp->d.data, pk);
-
-      if (rc != GF_OK)
-        return rc;
-      if (memcmp (pk, k->blob + k->bloblen - ED_LEN, ED_LEN) != 0)
-        return GF_ERR_ENCODING;
-    }
   return gfb_privkey_new (&k->priv, k->type, pp);
 }
 
@@ -1123,10 +1097,6 @@ selftest (const gf_key *k)
   size_t n, na;
   const enum gf_sigalg *algs = gf_key_sigalgs (k, &na);
 
-  /* A key the profile has no use for cannot be made to sign.  Only Ed25519
-     keys are such, and import_private has compared their halves.  */
-  if (na == 0)
-    return GF_OK;
   if (gf_key_sign (k, algs[0], msg, sizeof msg, sig, sizeof sig, &n) != GF_OK)
     return GF_ERR_ENCODING;
   return gf_key_verify (k, algs[0], msg, sizeof msg, sig, n) == GF_OK

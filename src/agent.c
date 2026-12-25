@@ -263,8 +263,7 @@ gf_agent_sign_request (const gf_key *key, enum gf_sigalg alg,
     return GF_ERR_INVAL;
   flags = sign_flags (alg);
   kt = gf_key_type_name (key);
-  if (flags < 0 || !gf_sigalg_matches_key_type (alg, kt, strlen (kt))
-      || !gfi_sigalg_allowed (alg))
+  if (flags < 0 || !gf_sigalg_matches_key_type (alg, kt, strlen (kt)))
     return GF_ERR_UNSUPPORTED;
   blob = gf_key_blob (key, &bloblen);
   if (datalen > GF_AGENT_MAX_FRAME

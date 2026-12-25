@@ -164,36 +164,15 @@ static const enum gf_cipher default_ciphers[] = {
   GF_CIPHER_AES128_GCM
 };
 
-/* The FIPS profile: the same lists without X25519, alone or in a hybrid,
-   Ed25519 and ChaCha20-Poly1305.  Which set a call gets is asked of the
-   crypto library each time (gfb_fips): the library keeps no flag.  */
+/* The FIPS profile: the same key exchanges and ciphers without X25519, alone
+   or in a hybrid, and ChaCha20-Poly1305; every signature algorithm stays.
+   Which set a call gets is asked of the crypto library each time (gfb_fips):
+   the library keeps no flag.  */
 static const enum gf_kex fips_kex[] = {
   GF_KEX_MLKEM768NISTP256_SHA256,
   GF_KEX_MLKEM1024NISTP384_SHA384,
   GF_KEX_ECDH_NISTP256_SHA256,
   GF_KEX_ECDH_NISTP384_SHA384
-};
-
-static const enum gf_sigalg fips_sigs[] = {
-  GF_SIG_ECDSA_NISTP256,
-  GF_SIG_ECDSA_NISTP384,
-  GF_SIG_RSA_SHA2_512,
-  GF_SIG_RSA_SHA2_256,
-  GF_SIG_ECDSA_NISTP256_CERT,
-  GF_SIG_ECDSA_NISTP384_CERT,
-  GF_SIG_RSA_SHA2_512_CERT,
-  GF_SIG_RSA_SHA2_256_CERT,
-  GF_SIG_X509_ECDSA_NISTP256,
-  GF_SIG_X509_ECDSA_NISTP384,
-  GF_SIG_X509_RSA2048_SHA256
-};
-
-static const enum gf_sigalg fips_user_sigs[] = {
-  GF_SIG_ECDSA_NISTP256,
-  GF_SIG_ECDSA_NISTP384,
-  GF_SIG_RSA_SHA2_512,
-  GF_SIG_RSA_SHA2_256,
-  GF_SIG_SK_ECDSA_NISTP256
 };
 
 static const enum gf_cipher fips_ciphers[] = {
@@ -212,15 +191,6 @@ gfi_kex_allowed (enum gf_kex kex)
     if (fips_kex[i] == kex)
       return 1;
   return 0;
-}
-
-int
-gfi_sigalg_allowed (enum gf_sigalg alg)
-{
-  enum gf_sigalg base = gf_sigalg_base (alg);
-
-  return !gfb_fips ()
-    || (base != GF_SIG_ED25519 && base != GF_SIG_SK_ED25519);
 }
 
 int
@@ -373,7 +343,7 @@ gf_sigalg_from_name (const char *name, size_t n)
 
   for (i = 0; i < ARRAY_LEN (sigs); i++)
     if (strlen (sigs[i].name) == n && memcmp (sigs[i].name, name, n) == 0)
-      return gfi_sigalg_allowed (sigs[i].alg) ? sigs[i].alg : 0;
+      return sigs[i].alg;
   return 0;
 }
 
@@ -424,11 +394,6 @@ gf_policy_default_kex (size_t *n)
 const enum gf_sigalg *
 gf_policy_default_sigalgs (size_t *n)
 {
-  if (gfb_fips ())
-    {
-      *n = ARRAY_LEN (fips_sigs);
-      return fips_sigs;
-    }
   *n = ARRAY_LEN (default_sigs);
   return default_sigs;
 }
@@ -436,11 +401,6 @@ gf_policy_default_sigalgs (size_t *n)
 const enum gf_sigalg *
 gf_policy_user_sigalgs (size_t *n)
 {
-  if (gfb_fips ())
-    {
-      *n = ARRAY_LEN (fips_user_sigs);
-      return fips_user_sigs;
-    }
   *n = ARRAY_LEN (user_sigs);
   return user_sigs;
 }
