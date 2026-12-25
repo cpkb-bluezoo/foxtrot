@@ -113,7 +113,8 @@ void gf_x509_trust_require_ocsp (gf_x509_trust *t, int require);
      - none is on a CRL of the store;
      - every stapled OCSP response that is about a certificate of the chain
        is well formed, signed (by the issuer, or by a responder certificate
-       it issued for OCSP signing, in its dates) without SHA-1 or MD5, current
+       it issued for OCSP signing, in its dates, with a key of at least 112
+       bits) without SHA-1 or MD5, current
        at NOW (thisUpdate not later than NOW, and NOW before nextUpdate; where
        there is no nextUpdate, within seven days of thisUpdate), and does not
        say "revoked" or "unknown".  A response that is not about any

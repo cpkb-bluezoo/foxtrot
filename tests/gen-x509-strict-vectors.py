@@ -187,6 +187,24 @@ resp = (ocsp.OCSPResponseBuilder()
         .sign(dk, hashes.SHA256()))
 emit('ocsp_crit', blob([leaf, inter], [der(resp)]))
 
+# Delegated responders, one with a key that is strong enough and two that are
+# not, each naming itself by its key and by its name.
+def delegate(k):
+    c = make('Responder', k, 'Inter', ik, ca=False, eku=[EKU.OCSP_SIGNING])
+    def says(by):
+        r = (ocsp.OCSPResponseBuilder()
+             .add_response(cert=leaf, issuer=inter, algorithm=hashes.SHA1(),
+                           cert_status=ocsp.OCSPCertStatus.GOOD, this_update=D(2023, 11),
+                           next_update=D(2099), revocation_time=None, revocation_reason=None)
+             .responder_id(by, c).certificates([c]).sign(k, hashes.SHA256()))
+        return blob([leaf, inter], [der(r)])
+    return says
+for n, k in (('rsa2048', rsa_key()), ('rsa1024', rsa.generate_private_key(65537, 1024)),
+             ('p192', ec_key(ec.SECP192R1))):
+    says = delegate(k)
+    emit('ocsp_%s' % n, says(ocsp.OCSPResponderEncoding.HASH))
+    emit('ocsp_%s_name' % n, says(ocsp.OCSPResponderEncoding.NAME))
+
 # A subject with attributes libraries write in their own ways.
 sub = x509.Name([x509.NameAttribute(o, v) for o, v in (
     (NameOID.ORGANIZATION_NAME, 'a, b'), (OID('2.5.4.13'), 'd'), (OID('2.5.4.20'), '1'),

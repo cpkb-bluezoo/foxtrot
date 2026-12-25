@@ -854,6 +854,24 @@ test_anchor_constraints (void)
     }
 }
 
+/* A responder the CA delegated to is held to the key sizes of the chain.  */
+static void
+test_weak_responder (void)
+{
+  const char *root[] = { vec_xs_root };
+  gf_x509_trust *t = trust_with (root, 1);
+
+  GOOD (t, vec_xs_ocsp_rsa2048, GF_X509_SERVER, NULL, NOW);
+  GOOD (t, vec_xs_ocsp_rsa2048_name, GF_X509_SERVER, NULL, NOW);
+  BAD (t, vec_xs_ocsp_rsa1024, GF_X509_SERVER, NULL, NOW, "bad OCSP response");
+  BAD (t, vec_xs_ocsp_rsa1024_name, GF_X509_SERVER, NULL, NOW,
+       "bad OCSP response");
+  BAD (t, vec_xs_ocsp_p192, GF_X509_SERVER, NULL, NOW, "bad OCSP response");
+  BAD (t, vec_xs_ocsp_p192_name, GF_X509_SERVER, NULL, NOW,
+       "bad OCSP response");
+  gf_x509_trust_free (t);
+}
+
 int
 main (void)
 {
@@ -868,6 +886,7 @@ main (void)
   test_backends_agree ();
   test_crl_dates ();
   test_anchor_constraints ();
+  test_weak_responder ();
   TST_DONE ();
 }
 

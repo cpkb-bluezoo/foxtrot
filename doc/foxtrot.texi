@@ -676,8 +676,7 @@ differences.  AWS-LC applies name constraints as RFC 5280 has them, so it
 accepts some chains GnuTLS refuses (a constraint on DNS names says nothing
 about an address or a common name) and refuses some GnuTLS accepts (names
 outside a permitted directory name or URI).  It refuses an
-anchor without basic constraints, SHA-3 signatures, and an OCSP responder
-whose key is weak.
+anchor without basic constraints and SHA-3 signatures.
 Either may refuse a chain where two CA certificates have the same name and no
 key identifiers, as when a CA changes its key.
 
@@ -736,8 +735,8 @@ intermediate) is held to these:
 @item
 It is signed by that certificate's issuer, or by a responder certificate
 the issuer issued for OCSP signing (the OCSP signing extended key usage),
-carried in the response and in its dates by the caller's clock; the signature
-is not MD5 or SHA-1.  The responder is identified as the response says, by
+carried in the response and in its dates by the caller's clock, whose key is no
+weaker than a chain's may be; the signature is not MD5 or SHA-1.  The responder is identified as the response says, by
 the hash of its key or by its name, so that an expired responder cannot be
 passed off with an unrelated certificate beside it.
 @item

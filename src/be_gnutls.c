@@ -30,6 +30,7 @@
 #include <gnutls/abstract.h>
 #include <gnutls/ocsp.h>
 
+#include <foxtrot/policy.h>
 #include <foxtrot/x509.h>
 
 #include "backend.h"
@@ -652,6 +653,27 @@ find_signer (gnutls_ocsp_resp_t resp, gnutls_x509_crt_t issuer,
   return found;			/* A signer we could not find is no signer.  */
 }
 
+/* The sizes GNUTLS_PROFILE_MEDIUM holds a chain to.  A responder's
+   certificate is not in the chain, and verify_direct asks nothing of its
+   key.  */
+static int
+weak_key (gnutls_x509_crt_t crt)
+{
+  unsigned int bits = 0;
+
+  switch (gnutls_x509_crt_get_pk_algorithm (crt, &bits))
+    {
+    case GNUTLS_PK_RSA:
+    case GNUTLS_PK_RSA_PSS:
+    case GNUTLS_PK_DSA:
+      return bits < GF_MIN_RSA_BITS;
+    case GNUTLS_PK_ECDSA:
+      return bits < 224;
+    default:
+      return 0;
+    }
+}
+
 int
 gfb_ocsp_verify (const gfb_ocsp *r, const gfb_cert *issuer, gfb_cert **signer)
 {
@@ -664,6 +686,11 @@ gfb_ocsp_verify (const gfb_ocsp *r, const gfb_cert *issuer, gfb_cert **signer)
                                       GNUTLS_VERIFY_DISABLE_TIME_CHECKS) != 0
       || v != 0 || !find_signer (RESP (r), CRT (issuer), &s))
     return GF_ERR_HOSTKEY;
+  if (s != NULL && weak_key (s))
+    {
+      gnutls_x509_crt_deinit (s);
+      return GF_ERR_HOSTKEY;
+    }
   *signer = CERT (s);
   return GF_OK;
 }
