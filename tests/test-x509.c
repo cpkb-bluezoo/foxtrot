@@ -724,7 +724,9 @@ test_names (void)
   {
     gf_key *plain = private_key (vec_x_p256_private);
 
+    buf[0] = 'x';
     CHECK (gf_x509_subject (plain, buf, sizeof buf) != GF_OK);
+    CHECK_EQ (buf[0], '\0');
     pos = 0;
     CHECK (!gf_x509_san (plain, &pos, &type, buf, sizeof buf));
     gf_key_free (plain);
@@ -872,6 +874,37 @@ test_weak_responder (void)
   gf_x509_trust_free (t);
 }
 
+/* No control character of a subject comes out as itself.  */
+static void
+test_subject_controls (void)
+{
+  const char *want = "CN=a\\0ab\\1b[2J\\7f\\c2\\9b\xc3\xa9";
+  uint8_t d[BLOBMAX];
+  char text[256];
+  gf_key *k = NULL;
+
+  CHECK_EQ (gf_key_from_blob (&k, d, unhex (vec_xs_subject_controls, d,
+                                            sizeof d)), GF_OK);
+  CHECK_EQ (gf_x509_subject (k, text, sizeof text), GF_OK);
+  if (strcmp (text, want) != 0)
+    {
+      size_t i;
+
+      fprintf (stderr, "subject bytes:");
+      for (i = 0; text[i]; i++)
+        fprintf (stderr, " %02x", (unsigned char) text[i]);
+      fprintf (stderr, "\n");
+    }
+  CHECK (strcmp (text, want) == 0);
+  CHECK_EQ (gf_x509_subject (k, text, strlen (want) + 1), GF_OK);
+  /* Too small, with or without the escapes: nothing is left behind.  */
+  CHECK_EQ (gf_x509_subject (k, text, strlen (want)), GF_ERR_BUFSIZE);
+  CHECK_EQ (text[0], '\0');
+  CHECK_EQ (gf_x509_subject (k, text, 20), GF_ERR_BUFSIZE);
+  CHECK_EQ (text[0], '\0');
+  gf_key_free (k);
+}
+
 int
 main (void)
 {
@@ -887,6 +920,7 @@ main (void)
   test_crl_dates ();
   test_anchor_constraints ();
   test_weak_responder ();
+  test_subject_controls ();
   TST_DONE ();
 }
 

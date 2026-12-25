@@ -267,7 +267,7 @@ put_der (struct text *t, const ASN1_STRING *s)
 }
 
 /* The LEN bytes of UTF-8 at V, escaped (RFC 4514, 2.4).  Control characters
-   are escaped too, so that none reaches a log or a terminal.  */
+   are x509.c's to escape.  */
 static void
 put_value (struct text *t, const uint8_t *v, size_t len)
 {
@@ -277,12 +277,6 @@ put_value (struct text *t, const uint8_t *v, size_t len)
     {
       char c = (char) v[i];
 
-      if (v[i] < 0x20 || v[i] == 0x7f)
-        {
-          put_text (t, "\\", 1);
-          put_hex (t, v[i]);
-          continue;
-        }
       if (strchr (",+\"\\<>;", c) != NULL
           || (i == 0 && (c == '#' || c == ' '))
           || (i + 1 == len && c == ' '))

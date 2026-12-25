@@ -700,19 +700,67 @@ out:
   return r;
 }
 
+/* OUT, an RFC 4514 string in CAP bytes, with each control character (C0,
+   DEL and C1) written as a backslash and two hex digits for each of its
+   bytes, so that a name cannot add a line to a log or send a terminal
+   commands.  No library need have done any of it.  */
+static int
+escape_controls (char *out, size_t cap)
+{
+  static const char hex[] = "0123456789abcdef";
+  size_t len = strlen (out), i = 0, n = 0;
+  unsigned char *raw = malloc (len + 1);
+  int rc = GF_OK;
+
+  if (raw == NULL)
+    return GF_ERR_NOMEM;
+  memcpy (raw, out, len + 1);
+  while (rc == GF_OK && i < len)
+    {
+      /* C1 is U+0080 to U+009F: C2 80 to C2 9F in UTF-8.  */
+      int c1 = raw[i] == 0xc2 && raw[i + 1] >= 0x80 && raw[i + 1] <= 0x9f;
+      int control = c1 || raw[i] < 0x20 || raw[i] == 0x7f;
+      size_t end = i + (c1 ? 2 : 1);
+
+      for (; rc == GF_OK && i < end; i++)
+        if (n + (control ? 3 : 1) >= cap)
+          rc = GF_ERR_BUFSIZE;
+        else if (control)
+          {
+            out[n++] = '\\';
+            out[n++] = hex[raw[i] >> 4];
+            out[n++] = hex[raw[i] & 15];
+          }
+        else
+          out[n++] = (char) raw[i];
+    }
+  out[n] = '\0';
+  free (raw);
+  return rc;
+}
+
 int
 gf_x509_subject (const gf_key *key, char *out, size_t cap)
 {
   gfb_cert *crt = NULL;
   int rc;
 
-  if (key == NULL || key->x509 == NULL || out == NULL || cap == 0)
+  if (out == NULL || cap == 0)
+    return GF_ERR_INVAL;
+  /* No part of a name is left on failure, so that none is printed
+     unescaped.  */
+  out[0] = '\0';
+  if (key == NULL || key->x509 == NULL)
     return GF_ERR_INVAL;
   rc = load_cert (&crt, key->x509->der[0], key->x509->len[0]);
   if (rc != GF_OK)
     return rc;
   rc = gfb_cert_subject (crt, out, cap);
   gfb_cert_free (crt);
+  if (rc == GF_OK)
+    rc = escape_controls (out, cap);
+  if (rc != GF_OK)
+    out[0] = '\0';
   return rc;
 }
 
@@ -863,8 +911,8 @@ int
 gf_x509_subject (const gf_key *key, char *out, size_t cap)
 {
   (void) key;
-  (void) out;
-  (void) cap;
+  if (out != NULL && cap > 0)
+    out[0] = '\0';
   return GF_ERR_UNAVAILABLE;
 }
 

@@ -127,7 +127,7 @@ for GF_X509_SERVER with a NAME, one of the certificate's subject alternative nam
 Which user the chain's subject is, is for the application: see gf_x509_subject and gf_x509_san.
 .TP
 int \fBgf_x509_subject\fP (const gf_key *key, char *out, size_t cap);
-The subject of the end certificate as an RFC 4514 string (UTF\-8, NUL\-terminated).
+The subject of the end certificate as an RFC 4514 string (UTF\-8, NUL\-terminated).  A control character in it is written as a backslash and two hex digits for each of its bytes; invisible formatting characters, such as those that reverse the direction of text, are left as they are. On failure OUT is an empty string.
 .TP
 int \fBgf_x509_san\fP (const gf_key *key, size_t *pos, int *type, char *out, size_t cap);
 .SH "SEE ALSO"

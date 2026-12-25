@@ -138,7 +138,10 @@ int gf_x509_verify (const gf_x509_trust *t, const gf_key *key, int purpose,
                     const char *name, uint64_t now, const char **why);
 
 /* The subject of the end certificate as an RFC 4514 string (UTF-8,
-   NUL-terminated).  */
+   NUL-terminated).  A control character in it is written as a backslash and
+   two hex digits for each of its bytes; invisible formatting characters,
+   such as those that reverse the direction of text, are left as they are.
+   On failure OUT is an empty string.  */
 int gf_x509_subject (const gf_key *key, char *out, size_t cap);
 
 /* The subject alternative names of the end certificate, one at a time:

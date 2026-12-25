@@ -210,3 +210,8 @@ sub = x509.Name([x509.NameAttribute(o, v) for o, v in (
     (NameOID.ORGANIZATION_NAME, 'a, b'), (OID('2.5.4.13'), 'd'), (OID('2.5.4.20'), '1'),
     (NameOID.GIVEN_NAME, 'G'), (NameOID.SURNAME, 'S'), (NameOID.EMAIL_ADDRESS, 'e@x'))])
 emit('subject', blob([make(sub, lk, 'Inter', ik, ca=False), inter]))
+
+# A name that would add a line to a log and send a terminal commands: C0, DEL
+# and a C1 control, with a letter outside ASCII that is to be left alone.
+evil = 'a\nb\x1b[2J\x7f\x9b\xe9'
+emit('subject_controls', blob([make(evil, lk, 'Inter', ik, ca=False), inter]))
