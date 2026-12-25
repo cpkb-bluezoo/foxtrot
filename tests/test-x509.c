@@ -905,6 +905,40 @@ test_subject_controls (void)
   gf_key_free (k);
 }
 
+/* A name with a control character, or that is not UTF-8, is skipped; the
+   names after it are still given.  */
+static void
+test_san_controls (void)
+{
+  const char *want = "1:ok.example.org|5:\xc3\xa9@x|4:192.0.2.10|"
+    "1:last.example.org|";
+  uint8_t d[BLOBMAX];
+  char name[256], got[1024] = "";
+  gf_key *k = NULL;
+  size_t pos = 0, n = 0;
+  int type;
+
+  CHECK_EQ (gf_key_from_blob (&k, d, unhex (vec_xs_san_controls, d,
+                                            sizeof d)), GF_OK);
+  while (n < sizeof got - 1
+         && gf_x509_san (k, &pos, &type, name, sizeof name))
+    n += (size_t) snprintf (got + n, sizeof got - n, "%d:%s|", type, name);
+  if (strcmp (got, want) != 0)
+    {
+      size_t i;
+
+      fprintf (stderr, "names: ");
+      for (i = 0; got[i]; i++)
+        if ((unsigned char) got[i] >= 0x20 && (unsigned char) got[i] < 0x7f)
+          fputc (got[i], stderr);
+        else
+          fprintf (stderr, "<%02x>", (unsigned char) got[i]);
+      fprintf (stderr, "\n");
+    }
+  CHECK (strcmp (got, want) == 0);
+  gf_key_free (k);
+}
+
 int
 main (void)
 {
@@ -921,6 +955,7 @@ main (void)
   test_anchor_constraints ();
   test_weak_responder ();
   test_subject_controls ();
+  test_san_controls ();
   TST_DONE ();
 }
 

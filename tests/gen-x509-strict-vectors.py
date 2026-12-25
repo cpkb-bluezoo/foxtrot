@@ -215,3 +215,21 @@ emit('subject', blob([make(sub, lk, 'Inter', ik, ca=False), inter]))
 # and a C1 control, with a letter outside ASCII that is to be left alone.
 evil = 'a\nb\x1b[2J\x7f\x9b\xe9'
 emit('subject_controls', blob([make(evil, lk, 'Inter', ik, ca=False), inter]))
+
+# Alternative names with control characters, and one that is not UTF-8, among
+# names that are fine.  Written by hand, as the package will not make some.
+def dns(b): return wrap(0x82, b)
+def email(b): return wrap(0x81, b)
+def uri(b): return wrap(0x86, b)
+def upn(text):
+    oid = bytes.fromhex('060a2b060104018237140203')
+    return wrap(0xa0, oid + wrap(0xa0, wrap(0x0c, text.encode())))
+names = [dns(b'a\nb.example.org'), dns(b'ok.example.org'), email(b'a\x1bb@x'), uri(b'x:\x7f'),
+         upn('a\x9bb@x'), upn('\xe9@x'), dns(b'a\x9bb'), email(b'\r\n@x'),
+         wrap(0x87, bytes([192, 0, 2, 10])), dns(b'last.example.org')]
+serial[0] += 1
+odd = (x509.CertificateBuilder().subject_name(nm('odd')).issuer_name(nm('Inter')).public_key(lk.public_key())
+       .serial_number(serial[0]).not_valid_before(D(2020)).not_valid_after(D(2099))
+       .add_extension(x509.UnrecognizedExtension(OID('2.5.29.17'), wrap(0x30, b''.join(names))), critical=False)
+       .sign(ik, hashes.SHA256()))
+emit('san_controls', blob([odd, inter]))

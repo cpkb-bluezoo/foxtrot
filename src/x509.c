@@ -700,8 +700,32 @@ out:
   return r;
 }
 
-/* OUT, an RFC 4514 string in CAP bytes, with each control character (C0,
-   DEL and C1) written as a backslash and two hex digits for each of its
+/* The bytes the control character at S takes, or 0 if there is none there:
+   C0 or DEL, or C1 (U+0080 to U+009F, C2 80 to C2 9F in UTF-8).  S ends with
+   a NUL.  */
+static size_t
+control_at (const unsigned char *s)
+{
+  if (s[0] < 0x20 || s[0] == 0x7f)
+    return 1;
+  return s[0] == 0xc2 && s[1] >= 0x80 && s[1] <= 0x9f ? 2 : 0;
+}
+
+/* Whether the LEN bytes at S, with a NUL after them, can be given out as a
+   name: UTF-8, and no control character, the NUL among them.  */
+static int
+plain_text (const char *s, size_t len)
+{
+  size_t i;
+
+  for (i = 0; i < len; i++)
+    if (control_at ((const unsigned char *) s + i))
+      return 0;
+  return gf_utf8_valid ((const uint8_t *) s, len);
+}
+
+/* OUT, an RFC 4514 string in CAP bytes, with each control character written
+   as a backslash and two hex digits for each of its
    bytes, so that a name cannot add a line to a log or send a terminal
    commands.  No library need have done any of it.  */
 static int
@@ -717,10 +741,8 @@ escape_controls (char *out, size_t cap)
   memcpy (raw, out, len + 1);
   while (rc == GF_OK && i < len)
     {
-      /* C1 is U+0080 to U+009F: C2 80 to C2 9F in UTF-8.  */
-      int c1 = raw[i] == 0xc2 && raw[i + 1] >= 0x80 && raw[i + 1] <= 0x9f;
-      int control = c1 || raw[i] < 0x20 || raw[i] == 0x7f;
-      size_t end = i + (c1 ? 2 : 1);
+      size_t control = control_at (raw + i);
+      size_t end = i + (control ? control : 1);
 
       for (; rc == GF_OK && i < end; i++)
         if (n + (control ? 3 : 1) >= cap)
@@ -789,11 +811,12 @@ gf_x509_san (const gf_key *key, size_t *pos, int *type, char *out, size_t cap)
       if (r == GFB_NEXT_TOO_LONG)
         continue;
       buf[sz] = '\0';
-      /* An interior NUL would make the C string a prefix of the name
-         (admin\0.attacker.example handed out as "admin").  Hostname
-         matching already rejects that; this is the accessor applications
-         use to map a chain to a user.  IP addresses are binary.  */
-      if (kind != GF_X509_SAN_IP && (sz == 0 || strlen (buf) != sz))
+      /* This is the accessor applications use to map a chain to a user, and
+         they log what it gives.  An interior NUL would make the C string a
+         prefix of the name (admin\0.attacker.example handed out as
+         "admin"); another control character could forge a line or command
+         a terminal.  IP addresses are binary.  */
+      if (kind != GF_X509_SAN_IP && (sz == 0 || !plain_text (buf, sz)))
         continue;
       if (kind == GF_X509_SAN_IP)
         {

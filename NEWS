@@ -24,6 +24,8 @@ foxtrot NEWS - history of user-visible changes.
 
 ** gf_x509_subject writes every control character in a name as \XX.  With GnuTLS they all came through as they were, with AWS-LC the C1 characters (U+0080 to U+009F) did, so a certificate could add lines to a log or send a terminal commands.
 
+** gf_x509_san skips a name that has a control character in it or is not UTF-8.
+
 ** A server's host key can be held elsewhere: with a sign event (host_sign through the session) its public half is enough, and gf_conn_sign_respond answers, at once or later.
 
 ** A client can put off trusting a host key: its host_key event returns GF_HOSTKEY_LATER, and gf_conn_host_key_respond (or gf_session_host_key_respond) answers.

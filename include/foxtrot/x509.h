@@ -146,7 +146,10 @@ int gf_x509_subject (const gf_key *key, char *out, size_t cap);
 
 /* The subject alternative names of the end certificate, one at a time:
    start with *POS = 0.  Returns 1 and the type and the name (NUL-terminated
-   text), or 0 at the end.  Names of other kinds are skipped.  */
+   text), or 0 at the end.  Names of other kinds are skipped, and so is one
+   that has a NUL or other control character in it or is not UTF-8.
+   Invisible formatting characters, such as those that reverse the direction
+   of text, are left as they are.  */
 #define GF_X509_SAN_DNS 1
 #define GF_X509_SAN_EMAIL 2
 #define GF_X509_SAN_URI 3
