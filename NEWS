@@ -1,22 +1,31 @@
 foxtrot NEWS - history of user-visible changes.
 
-* Noteworthy changes in release ?.? (????-??-??) [?]
+* Noteworthy changes in release 0.0.2 (2026-12-25) [alpha]
+
+** Upgrading from 0.0.1.  The interface changed, so every program has to be rebuilt, and most have to adapt.  What to look for, each described in full below:
+ - the time: every call that takes it takes NOW_NS, nanoseconds since the Unix epoch, and the *_us settings are *_ns.  A caller still passing microseconds compiles;
+ - the unix_time events are gone;
+ - gf_crypto_init is gone: call gf_crypto_start once, before creating threads;
+ - the callback structures gained members.
+New in this release: an AWS-LC backend for both the cryptography and X.509, a FIPS profile, and host key signing and trust that can be answered later.
 
 ** Incompatible change: every time the library takes is now NOW_NS, nanoseconds since the Unix epoch on a clock that does not go backwards, in place of microseconds on any such clock.  The type has not changed, so a caller still passing microseconds compiles, but its timeouts run a thousand times too long.  Timeouts follow: kex_timeout_us, rekey_interval_us and grace_us are now kex_timeout_ns, rekey_interval_ns and grace_ns.
 
 ** The unix_time events are gone and the library no longer reads time(2): a server judges a user's certificate by the time it is passed, and accepts none when that time is before September 2001.
 
-** A timeout too long to add to the time no longer wraps round to one in the past.
-
 ** Incompatible change: the library no longer starts libgcrypt on first use, and gf_crypto_init is gone.  Call gf_crypto_start (GF_CRYPTO_DEFAULT) once, before creating threads, or initialize libgcrypt yourself; until then whatever needs it returns the new status GF_ERR_NOT_STARTED.  Only gf_crypto_start names the directory of the message catalogues, so an application that does not call it and wants translated messages binds the "foxtrot" domain itself.
 
-** The library has no writable static data.
+** A server's host key can be held elsewhere: with a sign event (host_sign through the session) its public half is enough, and gf_conn_sign_respond answers, at once or later.
+
+** A client can put off trusting a host key: its host_key event returns GF_HOSTKEY_LATER, and gf_conn_host_key_respond (or gf_session_host_key_respond) answers.
 
 ** AWS-LC, mainline or its FIPS 4.x branch, can be the crypto library in place of libgcrypt: configure --with-crypto=awslc.  Built that way there is no sntrup761x25519-sha512 and encrypted PuTTY .ppk files are not read, ECDSA signatures are not deterministic, and an RSA key size is rounded up to a multiple of 128 bits.
 
+** AWS-LC can do the X.509 keys too, so that GnuTLS is not needed: configure --with-x509=awslc, which is the default with --with-crypto=awslc.  See the manual for where its verdicts differ from GnuTLS's.
+
 ** There is a FIPS profile: gf_crypto_start (GF_CRYPTO_FIPS).  It leaves out curve25519-sha256, mlkem768x25519-sha256, sntrup761x25519-sha512 and ChaCha20-Poly1305.  A crypto library in FIPS mode, a FIPS build of AWS-LC among them, always runs it.  Before this, a libgcrypt in FIPS mode could not complete a handshake.
 
-** AWS-LC can do the X.509 keys too, so that GnuTLS is not needed: configure --with-x509=awslc, which is the default with --with-crypto=awslc.  See the manual for where its verdicts differ from GnuTLS's.
+** The library has no writable static data.
 
 ** A revocation list that is out of date, or dated ahead, by the system's clock is loaded and applied.  It was refused (GF_ERR_HOSTKEY), so what it listed was not revoked.
 
@@ -30,9 +39,7 @@ foxtrot NEWS - history of user-visible changes.
 
 ** X.509 keys with RSA up to 16384 bits are accepted, as plain RSA keys are.  From about 8000 bits they were refused as badly encoded.
 
-** A server's host key can be held elsewhere: with a sign event (host_sign through the session) its public half is enough, and gf_conn_sign_respond answers, at once or later.
-
-** A client can put off trusting a host key: its host_key event returns GF_HOSTKEY_LATER, and gf_conn_host_key_respond (or gf_session_host_key_respond) answers.
+** A timeout too long to add to the time no longer wraps round to one in the past.
 
 * Noteworthy changes in release 0.0.1 (2026-11-28) [alpha]
 

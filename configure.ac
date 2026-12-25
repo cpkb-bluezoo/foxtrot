@@ -19,7 +19,7 @@ dnl License along with this program.  If not, see
 dnl <https://www.gnu.org/licenses/>.
 
 AC_PREREQ([2.71])
-AC_INIT([foxtrot], [0.0.1], [dog@gnu.org], [foxtrot],
+AC_INIT([foxtrot], [0.0.2], [dog@gnu.org], [foxtrot],
         [https://github.com/cpkb-bluezoo/foxtrot])
 AC_CONFIG_SRCDIR([src/wire.c])
 AC_CONFIG_AUX_DIR([build-aux])
@@ -57,7 +57,7 @@ LT_INIT([win32-dll])
 
 dnl Libtool interface versioning: current:revision:age.  Bump per the
 dnl libtool manual before each release.
-LIBFOXTROT_LTVERSION=0:0:0
+LIBFOXTROT_LTVERSION=1:0:0
 AC_SUBST([LIBFOXTROT_LTVERSION])
 
 dnl Message translation with GNU gettext.  The library is a plain

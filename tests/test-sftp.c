@@ -465,7 +465,7 @@ srv_request (void *user, const gf_sftp_request *q)
         return status (w, q->id, GF_FX_FAILURE);
       {
         gf_sftp_name names[2];
-        char longs[2][80];
+        char longs[2][128];	/* A name and what goes before it.  */
         size_t n = 0;
 
         while (n < 2 && h->dir_pos < MAXFILES)
