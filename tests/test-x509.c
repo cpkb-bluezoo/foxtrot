@@ -939,6 +939,61 @@ test_san_controls (void)
   gf_key_free (k);
 }
 
+/* An end certificate's RSA key may be as large as a plain one.  */
+static void
+test_large_rsa (void)
+{
+  static const struct
+  {
+    const uint8_t *blob;
+    size_t len;
+  } v[] = {
+    { vec_xs_rsa8192, sizeof vec_xs_rsa8192 },
+    { vec_xs_rsa16384, sizeof vec_xs_rsa16384 }
+  };
+  const char *root[] = { vec_xs_root };
+  gf_x509_trust *t = trust_with (root, 1);
+  static uint8_t inter[4096], sig[GF_SIG_MAX];
+  const uint8_t *cd[2] = { vec_xs_rsa8192_cert, inter };
+  size_t cl[2], n = 0, i;
+  gf_key *k = NULL, *priv = NULL, *signer = NULL, *over = NULL;
+
+  for (i = 0; i < sizeof v / sizeof v[0]; i++)
+    {
+      const char *why = NULL;
+
+      CHECK_EQ (gf_key_from_blob (&k, v[i].blob, v[i].len), GF_OK);
+      if (k != NULL)
+        CHECK_EQ (gf_x509_verify (t, k, GF_X509_SERVER, NULL, NOW, &why),
+                  GF_OK);
+      gf_key_free (k);
+      k = NULL;
+    }
+  CHECK (gf_key_from_blob (&over, vec_xs_rsa16392, sizeof vec_xs_rsa16392)
+         != GF_OK);
+  gf_x509_trust_free (t);
+
+  cl[0] = sizeof vec_xs_rsa8192_cert;
+  cl[1] = unhex (vec_xs_inter, inter, sizeof inter);
+  CHECK_EQ (gf_key_from_openssh_private
+              (&priv, (const char *) vec_xs_rsa8192_private,
+               sizeof vec_xs_rsa8192_private), GF_OK);
+  if (priv != NULL)
+    CHECK_EQ (gf_key_with_x509 (priv, cd, cl, 2, &signer), GF_OK);
+  CHECK_EQ (gf_key_from_blob (&k, vec_xs_rsa8192, sizeof vec_xs_rsa8192),
+            GF_OK);
+  if (signer != NULL && k != NULL)
+    {
+      CHECK_EQ (gf_key_sign (signer, GF_SIG_X509_RSA2048_SHA256, msg, msglen,
+                             sig, sizeof sig, &n), GF_OK);
+      CHECK_EQ (gf_key_verify (k, GF_SIG_X509_RSA2048_SHA256, msg, msglen,
+                               sig, n), GF_OK);
+    }
+  gf_key_free (signer);
+  gf_key_free (priv);
+  gf_key_free (k);
+}
+
 int
 main (void)
 {
@@ -956,6 +1011,7 @@ main (void)
   test_weak_responder ();
   test_subject_controls ();
   test_san_controls ();
+  test_large_rsa ();
   TST_DONE ();
 }
 

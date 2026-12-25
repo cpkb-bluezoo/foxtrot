@@ -151,7 +151,9 @@ gfi_x509_parse (gf_key **out, const uint8_t *blob, size_t len, gf_slice name)
   enum gf_sigalg alg = gf_sigalg_from_name ((const char *) name.data, name.len);
   struct gf_x509 *x = NULL;
   gfb_cert *crt = NULL;
-  uint8_t plain[1024];
+  /* "ssh-rsa", and an exponent and a modulus each as long as the policy
+     takes, which is the longest a key is here.  */
+  uint8_t plain[2 * (GF_RSA_MAX_BITS / 8) + 32];
   size_t plen = 0;
   gf_key *k = NULL;
   uint8_t *copy = NULL;

@@ -26,6 +26,8 @@ foxtrot NEWS - history of user-visible changes.
 
 ** gf_x509_san skips a name that has a control character in it or is not UTF-8.
 
+** X.509 keys with RSA up to 16384 bits are accepted, as plain RSA keys are.  From about 8000 bits they were refused as badly encoded.
+
 ** A server's host key can be held elsewhere: with a sign event (host_sign through the session) its public half is enough, and gf_conn_sign_respond answers, at once or later.
 
 ** A client can put off trusting a host key: its host_key event returns GF_HOSTKEY_LATER, and gf_conn_host_key_respond (or gf_session_host_key_respond) answers.

@@ -23,7 +23,7 @@
 #
 # Usage: python3 gen-x509-strict-vectors.py > vectors-x509-strict.h
 from vecnotice import NOTICE
-import datetime, os, struct, subprocess, tempfile, warnings
+import datetime, os, struct, subprocess, tempfile, types, warnings
 warnings.simplefilter('ignore')
 from cryptography import x509
 from cryptography.x509 import ocsp
@@ -233,3 +233,25 @@ odd = (x509.CertificateBuilder().subject_name(nm('odd')).issuer_name(nm('Inter')
        .add_extension(x509.UnrecognizedExtension(OID('2.5.29.17'), wrap(0x30, b''.join(names))), critical=False)
        .sign(ik, hashes.SHA256()))
 emit('san_controls', blob([odd, inter]))
+
+# Large RSA end certificates.  One has a real key, to sign with; the others
+# only a modulus of the size wanted, which is all that reading a chain and
+# checking who signed it looks at: the largest a key may have, and one byte
+# more.  Too long for string literals, so they are arrays of bytes.
+def emit_bytes(name, data):
+    print('static const uint8_t vec_xs_%s[] = {' % name)
+    for i in range(0, len(data), 16):
+        print('  %s,' % ', '.join('0x%02x' % c for c in data[i:i+16]))
+    print('};')
+def big_leaf(k):
+    return make('big', k, 'Inter', ik, ca=False)
+big = rsa.generate_private_key(65537, 8192)
+bleaf = big_leaf(big)
+emit_bytes('rsa8192', blob([bleaf, inter]))
+emit_bytes('rsa8192_cert', der(bleaf))
+emit_bytes('rsa8192_private', big.private_bytes(serialization.Encoding.PEM,
+           serialization.PrivateFormat.OpenSSH, serialization.NoEncryption()))
+for bits in (16384, 16392):
+    n = int.from_bytes(os.urandom(bits // 8), 'big') | (1 << (bits - 1)) | 1
+    pub = rsa.RSAPublicNumbers(65537, n).public_key()
+    emit_bytes('rsa%d' % bits, blob([big_leaf(types.SimpleNamespace(public_key=lambda: pub)), inter]))
