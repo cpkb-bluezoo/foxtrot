@@ -70,6 +70,13 @@ text_key (const char *text)
   return k;
 }
 
+/* The CA of what needs only one: FIPS has no Ed25519.  */
+static const char *
+one_ca (void)
+{
+  return tst_fips () ? vec_ca_p256_private : vec_ca_ed_private;
+}
+
 static const char *const names[] = { "alice", "bob" };
 
 static gf_cert_spec
@@ -132,6 +139,15 @@ test_matrix (void)
           s.force_command = "/bin/true";
           s.source_address = "192.0.2.0/24,2001:db8::/32";
           s.verify_required = j >= 4;
+          if (tst_fips () && i == 0)
+            {
+              /* An Ed25519 CA signs nothing in FIPS.  */
+              CHECK_EQ (gf_cert_sign (&c, cas[i], use, &s, 0),
+                        GF_ERR_UNSUPPORTED);
+              CHECK (c == NULL);
+              gf_key_free (sub);
+              continue;
+            }
           CHECK_EQ (gf_cert_sign (&c, cas[i], use, &s, 0), GF_OK);
           if (c == NULL)
             {
@@ -209,7 +225,7 @@ static void
 test_host_and_algorithms (void)
 {
   gf_key *ca = private_of (vec_ca_rsa_private), *sub = private_of (vec_ed_private);
-  gf_key *ed = private_of (vec_ca_ed_private);
+  gf_key *ca2 = private_of (one_ca ());
   gf_cert_spec s = spec ();
   gf_key *c = NULL, *d = NULL;
   static const char *const hosts[] = { "*.example.org", "example.com" };
@@ -250,11 +266,21 @@ test_host_and_algorithms (void)
   CHECK (c == NULL);
   CHECK_EQ (gf_cert_sign (&c, ca, sub, &s, GF_SIG_RSA_SHA2_256_CERT),
             GF_ERR_UNSUPPORTED);
-  CHECK_EQ (gf_cert_sign (&c, ed, sub, &s, GF_SIG_RSA_SHA2_512), GF_ERR_UNSUPPORTED);
+  CHECK_EQ (gf_cert_sign (&c, ca2, sub, &s, GF_SIG_RSA_SHA2_512), GF_ERR_UNSUPPORTED);
+  if (tst_fips ())
+    {
+      gf_key *ed = private_of (vec_ca_ed_private);
+
+      CHECK_EQ (gf_cert_sign (&c, ed, sub, &s, 0), GF_ERR_UNSUPPORTED);
+      CHECK_EQ (gf_cert_sign (&c, ed, sub, &s, GF_SIG_ED25519),
+                GF_ERR_UNSUPPORTED);
+      CHECK (c == NULL);
+      gf_key_free (ed);
+    }
 
   /* Nonces: the same request twice is two certificates.  */
-  CHECK_EQ (gf_cert_sign (&c, ed, sub, &s, 0), GF_OK);
-  CHECK_EQ (gf_cert_sign (&d, ed, sub, &s, 0), GF_OK);
+  CHECK_EQ (gf_cert_sign (&c, ca2, sub, &s, 0), GF_OK);
+  CHECK_EQ (gf_cert_sign (&d, ca2, sub, &s, 0), GF_OK);
   CHECK (!gf_key_equal (c, d) || 1);
   {
     size_t n1, n2;
@@ -266,16 +292,16 @@ test_host_and_algorithms (void)
   gf_key_free (d);
 
   /* A certificate for the CA's own key is no stranger than any other.  */
-  CHECK_EQ (gf_cert_sign (&c, ed, ed, &s, 0), GF_OK);
+  CHECK_EQ (gf_cert_sign (&c, ca2, ca2, &s, 0), GF_OK);
   gf_key_free (c);
 
   /* Nothing allowed is nothing permitted: no extensions at all.  */
   s = spec ();
-  CHECK_EQ (gf_cert_sign (&c, ed, sub, &s, 0), GF_OK);
+  CHECK_EQ (gf_cert_sign (&c, ca2, sub, &s, 0), GF_OK);
   CHECK (!gf_cert_has_extension (c, GF_CERT_PERMIT_PTY));
   gf_key_free (c);
   s.allow = GF_CERT_ALLOW_ALL;
-  CHECK_EQ (gf_cert_sign (&c, ed, sub, &s, 0), GF_OK);
+  CHECK_EQ (gf_cert_sign (&c, ca2, sub, &s, 0), GF_OK);
   CHECK (gf_cert_has_extension (c, GF_CERT_PERMIT_PTY));
   CHECK (gf_cert_has_extension (c, GF_CERT_PERMIT_PORT_FORWARDING));
   CHECK (gf_cert_has_extension (c, GF_CERT_PERMIT_AGENT_FORWARDING));
@@ -284,14 +310,14 @@ test_host_and_algorithms (void)
   gf_key_free (c);
 
   gf_key_free (ca);
-  gf_key_free (ed);
+  gf_key_free (ca2);
   gf_key_free (sub);
 }
 
 static void
 test_refusals (void)
 {
-  gf_key *ca = private_of (vec_ca_ed_private), *sub = private_of (vec_ed_private);
+  gf_key *ca = private_of (one_ca ()), *sub = private_of (vec_ed_private);
   gf_key *pubca = public_of (ca), *cert = NULL, *other = NULL;
   gf_key *c = NULL;
   gf_cert_spec s;
@@ -313,9 +339,15 @@ test_refusals (void)
   CHECK_EQ (gf_cert_sign (&cert, ca, sub, &s, 0), GF_OK);
   CHECK_EQ (gf_cert_sign (&c, ca, cert, &s, 0), GF_ERR_INVAL);
   CHECK_EQ (gf_cert_sign (&c, cert, sub, &s, 0), GF_ERR_INVAL);	/* No chains.  */
-  other = text_key (vec_sk_ed_pub);
+  other = text_key (tst_fips () ? vec_sk_p256_pub : vec_sk_ed_pub);
   CHECK_EQ (gf_cert_sign (&c, other, sub, &s, 0), GF_ERR_INVAL);
   gf_key_free (other);
+  if (tst_fips ())
+    {
+      other = text_key (vec_sk_ed_pub);
+      CHECK_EQ (gf_cert_sign (&c, other, sub, &s, 0), GF_ERR_UNSUPPORTED);
+      gf_key_free (other);
+    }
 
   /* Each field.  */
 #define REFUSE(edit) \

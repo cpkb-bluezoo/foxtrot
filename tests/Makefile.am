@@ -21,7 +21,7 @@ AM_CPPFLAGS = -I$(top_srcdir)/include
 AM_CFLAGS = $(STD_CFLAGS) $(WARN_CFLAGS)
 LDADD = $(top_builddir)/src/libfoxtrot.la
 
-UNIT_TESTS = test-wire test-packet test-ident test-key test-kexinit test-policy test-conn test-conn-attack test-auth test-chan test-sftp test-session test-cert test-knownhosts test-sk test-x509 test-authkeys test-krl test-certsign test-agent
+UNIT_TESTS = test-wire test-packet test-ident test-key test-kexinit test-policy test-conn test-conn-attack test-auth test-chan test-sftp test-session test-cert test-knownhosts test-sk test-x509 test-authkeys test-krl test-certsign test-agent test-fips
 
 # These also call libgcrypt, to check the library from outside, so they need
 # it whatever the backend.  test-start is about libgcrypt's own start.
@@ -35,7 +35,7 @@ endif
 TESTS = $(UNIT_TESTS)
 check_PROGRAMS = $(UNIT_TESTS)
 
-EXTRA_DIST = tst-util.h tst-pair.h vectors-packet.h gen-packet-vectors.py \
+EXTRA_DIST = tst-util.h tst-pair.h tst-resign.h vectors-packet.h gen-packet-vectors.py \
   vectors-key.h gen-key-vectors.py \
   vectors-kex.h gen-kex-vectors.py \
   vectors-cert.h gen-cert-vectors.py \

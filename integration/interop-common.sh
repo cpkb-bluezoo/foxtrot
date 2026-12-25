@@ -52,3 +52,37 @@ sshd_no_penalties ()
     echo 'PerSourcePenalties no'
   fi
 }
+
+# What the profile the crypto library runs leaves to test with.  The FIPS
+# profile has no Ed25519, X25519 or ChaCha20-Poly1305: there a second kind of
+# ECDSA key stands in for the Ed25519 one, and only the rest is asked for.
+profile=$("$builddir/interop-sign" --profile) || exit 99
+if [ "$profile" = fips ]; then
+  main=p384
+  mainalg=ecdsa-sha2-nistp384
+  sktypes=ecdsa
+  ciphers="aes256-gcm@openssh.com aes128-gcm@openssh.com"
+  kexes="ecdh-sha2-nistp256 ecdh-sha2-nistp384"
+else
+  main=ed25519
+  mainalg=ssh-ed25519
+  sktypes="ed25519 ecdsa"
+  ciphers="chacha20-poly1305@openssh.com aes256-gcm@openssh.com aes128-gcm@openssh.com"
+  # Not every crypto library has sntrup761.
+  kexes="curve25519-sha256 ecdh-sha2-nistp256 ecdh-sha2-nistp384"
+  test "${have_sntrup761-yes}" = yes \
+    && kexes="$kexes sntrup761x25519-sha512@openssh.com"
+fi
+keytypes="$main ecdsa rsa"
+cipher1=${ciphers%% *}
+kex1=${kexes%% *}
+
+# keyopts TYPE: what ssh-keygen needs to make a key of TYPE.
+keyopts ()
+{
+  case $1 in
+    p384) echo "-t ecdsa -b 384" ;;
+    rsa) echo "-t rsa -b 2048" ;;
+    *) echo "-t $1" ;;
+  esac
+}

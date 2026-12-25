@@ -24,6 +24,8 @@
 
 #include <foxtrot/policy.h>
 
+#include "internal.h"
+
 #define ARRAY_LEN(a) (sizeof (a) / sizeof (a)[0])
 
 /* One entry per algorithm.  NAMES holds every name the algorithm is
@@ -162,6 +164,71 @@ static const enum gf_cipher default_ciphers[] = {
   GF_CIPHER_AES128_GCM
 };
 
+/* The FIPS profile: the same lists without X25519, alone or in a hybrid,
+   Ed25519 and ChaCha20-Poly1305.  Which set a call gets is asked of the
+   crypto library each time (gfb_fips): the library keeps no flag.  */
+static const enum gf_kex fips_kex[] = {
+  GF_KEX_MLKEM768NISTP256_SHA256,
+  GF_KEX_MLKEM1024NISTP384_SHA384,
+  GF_KEX_ECDH_NISTP256_SHA256,
+  GF_KEX_ECDH_NISTP384_SHA384
+};
+
+static const enum gf_sigalg fips_sigs[] = {
+  GF_SIG_ECDSA_NISTP256,
+  GF_SIG_ECDSA_NISTP384,
+  GF_SIG_RSA_SHA2_512,
+  GF_SIG_RSA_SHA2_256,
+  GF_SIG_ECDSA_NISTP256_CERT,
+  GF_SIG_ECDSA_NISTP384_CERT,
+  GF_SIG_RSA_SHA2_512_CERT,
+  GF_SIG_RSA_SHA2_256_CERT,
+  GF_SIG_X509_ECDSA_NISTP256,
+  GF_SIG_X509_ECDSA_NISTP384,
+  GF_SIG_X509_RSA2048_SHA256
+};
+
+static const enum gf_sigalg fips_user_sigs[] = {
+  GF_SIG_ECDSA_NISTP256,
+  GF_SIG_ECDSA_NISTP384,
+  GF_SIG_RSA_SHA2_512,
+  GF_SIG_RSA_SHA2_256,
+  GF_SIG_SK_ECDSA_NISTP256
+};
+
+static const enum gf_cipher fips_ciphers[] = {
+  GF_CIPHER_AES256_GCM,
+  GF_CIPHER_AES128_GCM
+};
+
+int
+gfi_kex_allowed (enum gf_kex kex)
+{
+  size_t i;
+
+  if (!gfb_fips ())
+    return 1;
+  for (i = 0; i < ARRAY_LEN (fips_kex); i++)
+    if (fips_kex[i] == kex)
+      return 1;
+  return 0;
+}
+
+int
+gfi_sigalg_allowed (enum gf_sigalg alg)
+{
+  enum gf_sigalg base = gf_sigalg_base (alg);
+
+  return !gfb_fips ()
+    || (base != GF_SIG_ED25519 && base != GF_SIG_SK_ED25519);
+}
+
+int
+gfi_cipher_allowed (enum gf_cipher cipher)
+{
+  return !gfb_fips () || cipher != GF_CIPHER_CHACHA20_POLY1305;
+}
+
 /* True if the NUL-terminated comma list NAMES has a name of exactly N
    bytes equal to NAME.  */
 static int
@@ -214,7 +281,7 @@ gf_kex_from_name (const char *name, size_t n)
 
   for (i = 0; i < ARRAY_LEN (kexes); i++)
     if (list_has (kexes[i].names, name, n))
-      return kexes[i].kex;
+      return gfi_kex_allowed (kexes[i].kex) ? kexes[i].kex : 0;
   return 0;
 }
 
@@ -306,7 +373,7 @@ gf_sigalg_from_name (const char *name, size_t n)
 
   for (i = 0; i < ARRAY_LEN (sigs); i++)
     if (strlen (sigs[i].name) == n && memcmp (sigs[i].name, name, n) == 0)
-      return sigs[i].alg;
+      return gfi_sigalg_allowed (sigs[i].alg) ? sigs[i].alg : 0;
   return 0;
 }
 
@@ -337,13 +404,19 @@ gf_cipher_from_name (const char *name, size_t n)
 
   for (i = 0; i < ARRAY_LEN (ciphers); i++)
     if (strlen (ciphers[i].name) == n && memcmp (ciphers[i].name, name, n) == 0)
-      return ciphers[i].cipher;
+      return gfi_cipher_allowed (ciphers[i].cipher)
+        ? ciphers[i].cipher : GF_CIPHER_NONE;
   return GF_CIPHER_NONE;
 }
 
 const enum gf_kex *
 gf_policy_default_kex (size_t *n)
 {
+  if (gfb_fips ())
+    {
+      *n = ARRAY_LEN (fips_kex);
+      return fips_kex;
+    }
   *n = ARRAY_LEN (default_kex);
   return default_kex;
 }
@@ -351,6 +424,11 @@ gf_policy_default_kex (size_t *n)
 const enum gf_sigalg *
 gf_policy_default_sigalgs (size_t *n)
 {
+  if (gfb_fips ())
+    {
+      *n = ARRAY_LEN (fips_sigs);
+      return fips_sigs;
+    }
   *n = ARRAY_LEN (default_sigs);
   return default_sigs;
 }
@@ -358,6 +436,11 @@ gf_policy_default_sigalgs (size_t *n)
 const enum gf_sigalg *
 gf_policy_user_sigalgs (size_t *n)
 {
+  if (gfb_fips ())
+    {
+      *n = ARRAY_LEN (fips_user_sigs);
+      return fips_user_sigs;
+    }
   *n = ARRAY_LEN (user_sigs);
   return user_sigs;
 }
@@ -365,6 +448,11 @@ gf_policy_user_sigalgs (size_t *n)
 const enum gf_cipher *
 gf_policy_default_ciphers (size_t *n)
 {
+  if (gfb_fips ())
+    {
+      *n = ARRAY_LEN (fips_ciphers);
+      return fips_ciphers;
+    }
   *n = ARRAY_LEN (default_ciphers);
   return default_ciphers;
 }

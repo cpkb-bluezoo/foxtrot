@@ -66,11 +66,19 @@ gfb_ready (void)
   return GF_OK;
 }
 
+/* The FIPS profile is that of the build: a build of AWS-LC that is not a
+   FIPS one cannot be put into the mode.  */
 int
-gfb_start (void)
+gfb_fips (void)
+{
+  return FIPS_mode () != 0;
+}
+
+int
+gfb_start (int fips)
 {
   CRYPTO_library_init ();
-  return GF_OK;
+  return fips && !FIPS_mode () ? GF_ERR_UNSUPPORTED : GF_OK;
 }
 
 int

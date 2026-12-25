@@ -47,6 +47,7 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
 {
   static uint8_t b[8192];
   size_t i, n;
+  int rc;
 
   (void) argc;
   (void) argv;
@@ -61,7 +62,14 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
       static uint8_t kb[4096];
 
       n = fuzz_unhex (vec_krl_queries[i].blob, kb, sizeof kb);
-      if (gf_key_from_blob (&keys[i], kb, n) != GF_OK)
+      rc = gf_key_from_blob (&keys[i], kb, n);
+      /* The CAs of the certificates are Ed25519 ones, whose signatures the
+         FIPS profile cannot check.  Such a certificate (the type name has an
+         '@') stays NULL, which every list answers alike.  */
+      if (rc == GF_ERR_UNSUPPORTED && memchr (kb + 4, '@', kb[3]) != NULL
+          && gf_crypto_active_profile () == GF_CRYPTO_FIPS)
+        continue;
+      if (rc != GF_OK)
         abort ();
       base[i] = gf_krl_check (good, keys[i]);
     }

@@ -48,6 +48,35 @@ sl (const uint8_t *p, size_t n)
   return s;
 }
 
+/* The methods the FIPS profile leaves out: those with X25519.  */
+static int
+left_out (enum gf_kex kex)
+{
+  return tst_fips ()
+    && (kex == GF_KEX_CURVE25519_SHA256
+        || kex == GF_KEX_MLKEM768X25519_SHA256
+        || kex == GF_KEX_SNTRUP761X25519_SHA512);
+}
+
+/* A method the crypto library lacks, or the profile leaves out, is refused
+   at both ends.  */
+static void
+check_refused (enum gf_kex kex)
+{
+  static uint8_t init[GF_KEX_MAX_INIT], reply[GF_KEX_MAX_REPLY];
+  gf_kex_client *c = NULL;
+  gf_kex_secret k;
+  size_t n, rl;
+
+  CHECK_EQ (gf_kex_client_start (&c, kex, init, sizeof init, &n),
+            GF_ERR_UNSUPPORTED);
+  CHECK (c == NULL);
+  memset (init, 9, sizeof init);
+  CHECK_EQ (gf_kex_server_respond (kex, init, gf_kex_init_len (kex),
+                                   reply, sizeof reply, &rl, &k),
+            GF_ERR_UNSUPPORTED);
+}
+
 static void
 test_sizes (void)
 {
@@ -86,6 +115,11 @@ test_agreement (void)
       gf_kex_client *c = NULL;
       gf_kex_secret ks, kc;
 
+      if (left_out (all[i]))
+        {
+          check_refused (all[i]);
+          continue;
+        }
       CHECK_EQ (gf_kex_client_start (&c, all[i], init, sizeof init, &initlen),
                 GF_OK);
       CHECK_EQ (initlen, gf_kex_init_len (all[i]));
@@ -145,6 +179,10 @@ test_x25519_low_order (void)
   };
   size_t i;
 
+  /* About X25519 itself, which the FIPS profile refuses whatever the point
+     (test_agreement).  */
+  if (tst_fips ())
+    return;
   for (i = 0; i < sizeof bad / sizeof bad[0]; i++)
     {
       uint8_t pt[32], reply[64], init[GF_KEX_MAX_INIT];
@@ -223,6 +261,10 @@ test_hybrid_composition (void)
       size_t rl;
       gf_kex_secret k;
 
+      /* libgcrypt's own FIPS mode has no X25519 either; the refusal is
+         checked in test_agreement.  */
+      if (left_out (v[i].kex))
+        continue;
       CHECK_EQ (gcry_kem_keypair (v[i].pq, pq_pub, v[i].pq_pub, pq_sec,
                                   v[i].pq_sec), 0);
       CHECK_EQ (gcry_kem_keypair (v[i].ec, ec_pub, v[i].ec_pub, ec_sec,
@@ -251,27 +293,6 @@ test_hybrid_composition (void)
       CHECK (memcmp (k.data, want, k.len) == 0);
     }
 }
-
-#ifndef HAVE_SNTRUP761
-/* A method the crypto library lacks is refused at both ends.  */
-static void
-test_unavailable (void)
-{
-  static uint8_t init[GF_KEX_MAX_INIT], reply[GF_KEX_MAX_REPLY];
-  gf_kex_client *c = NULL;
-  gf_kex_secret k;
-  size_t n, rl;
-
-  CHECK_EQ (gf_kex_client_start (&c, GF_KEX_SNTRUP761X25519_SHA512, init,
-                                 sizeof init, &n), GF_ERR_UNSUPPORTED);
-  CHECK (c == NULL);
-  memset (init, 9, sizeof init);
-  CHECK_EQ (gf_kex_server_respond (GF_KEX_SNTRUP761X25519_SHA512, init,
-                                   gf_kex_init_len (GF_KEX_SNTRUP761X25519_SHA512),
-                                   reply, sizeof reply, &rl, &k),
-            GF_ERR_UNSUPPORTED);
-}
-#endif
 
 static void
 kat (enum gf_kex kex, const char *tag_k, const char *tag_h, const char *tag_sid,
@@ -355,7 +376,7 @@ main (void)
   gcry_check_version (NULL);
   gcry_control (GCRYCTL_INITIALIZATION_FINISHED, 0);
 #ifndef HAVE_SNTRUP761
-  test_unavailable ();
+  check_refused (GF_KEX_SNTRUP761X25519_SHA512);
 #endif
   test_sizes ();
   test_kat ();

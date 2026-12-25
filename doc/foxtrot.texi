@@ -150,9 +150,7 @@ its @file{libcrypto.pc} on @env{PKG_CONFIG_PATH}.  It has no sntrup761, so
 Argon2, so an encrypted PuTTY file is @code{GF_ERR_UNSUPPORTED}; its ECDSA
 nonces are random rather than RFC 6979's; and it makes RSA keys in multiples
 of 128 bits, so a size asked for is rounded up.  It needs no starting:
-@code{GF_ERR_NOT_STARTED} does not arise.  Building against the FIPS branch
-does not by itself make an application compliant: foxtrot has no FIPS
-profile, and uses what its policy lists.
+@code{GF_ERR_NOT_STARTED} does not arise.
 
 libgcrypt 1.12.4 or later is
 required: 1.12.0 is the first whose ML-KEM is the final FIPS 203, but before
@@ -168,6 +166,39 @@ Nothing starts libgcrypt behind the application's back.  An application calls
 @code{gf_crypto_start (GF_CRYPTO_DEFAULT)} once, before creating threads, or
 initializes libgcrypt itself; until then whatever needs it returns
 @code{GF_ERR_NOT_STARTED}.
+
+@cindex FIPS
+@cindex profile, cryptographic
+@code{gf_crypto_start (GF_CRYPTO_FIPS)} asks for the FIPS profile.  It puts
+libgcrypt into its FIPS mode before it starts, and the library then offers and
+accepts less: the key exchanges are those on the NIST curves,
+@code{mlkem768nistp256-sha256}, @code{mlkem1024nistp384-sha384},
+@code{ecdh-sha2-nistp256} and @code{ecdh-sha2-nistp384}; signatures are ECDSA
+and RSA, without Ed25519; and the ciphers are the two AES-GCM ones, without
+ChaCha20-Poly1305.  A list of the application's own that names something left
+out is @code{GF_ERR_UNSUPPORTED}.  An Ed25519 key can still be loaded and
+written, but has no signature algorithm (@code{gf_key_sigalgs} gives none):
+a server with no other host key cannot start, and a certificate signed by an
+Ed25519 authority does not parse, since its signature cannot be checked.
+@code{gf_crypto_active_profile} says which profile is running.
+
+A crypto library that is in FIPS mode however it came to be (a system
+setting, the application, a FIPS build of AWS-LC) runs the FIPS profile
+whichever is asked for.  Asking for it of a libgcrypt that is already running
+in the default mode is @code{GF_ERR_UNSUPPORTED}, since it cannot be moved
+after it starts, and so is asking for it where the X.509 library is not in
+FIPS mode; nothing is started in the latter case.  With AWS-LC the profile is
+a property of the build: a FIPS build (@option{-DFIPS=1}) always runs it, and
+any other refuses it.
+
+The profile is not a claim of compliance.  It keeps the protocol to what a
+FIPS module may be asked for; whether a product built on it may be called
+validated depends on the module, its version and what the integrator does.
+It does not reach into the X.509 library's checking of a certificate chain,
+nor into what a private key file is encrypted with; SHA-1 is still used where
+it is below; and the nonce of an AES-GCM packet, which SSH makes
+(RFC 5647), is handed to libgcrypt as the fixed field of an IV it generates
+with nothing added, because its FIPS mode refuses one set for encryption.
 
 There is no MD5 and no SHA-1 for anything that authenticates or derives
 anything, not even for fingerprints (@samp{SHA256:}), and no HMAC in the

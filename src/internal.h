@@ -25,7 +25,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <foxtrot/policy.h>
+
 #include "backend.h"
+
+/* Whether the profile the crypto library is in has a use for an algorithm
+   (policy.c).  Everything, unless it is in FIPS mode.  */
+int gfi_kex_allowed (enum gf_kex kex);
+int gfi_sigalg_allowed (enum gf_sigalg alg);
+int gfi_cipher_allowed (enum gf_cipher cipher);
 
 /* Match S (SN bytes) against the pattern PAT (PN bytes), in which '*' stands
    for any run of characters and '?' for any one.  Case sensitive.  */

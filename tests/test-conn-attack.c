@@ -42,10 +42,38 @@ struct lists
   int guess;
 };
 
-static const struct lists good_client = {
-  "curve25519-sha256,ext-info-c,kex-strict-c-v00@openssh.com",
-  "ssh-ed25519,rsa-sha2-512", "chacha20-poly1305@openssh.com", "none", 0
+/* The algorithms the scripted peer speaks, and the name lists made of them.
+   The FIPS profile has no X25519, Ed25519 or ChaCha20-Poly1305.  */
+struct algs
+{
+  enum gf_kex kex;
+  enum gf_keytype keytype;
+  enum gf_sigalg sig;
+  enum gf_cipher cipher;
+  const char *kex_name, *sig_name, *cipher_name;
+  /* A client's first exchange, one without the strict marker, and one with
+     the server's marker.  */
+  const char *kex_first, *kex_unmarked, *kex_server_marked;
+  const char *sig_offer;
 };
+
+#define ALGS(kex, type, sig, cipher, kex_name, sig_name, cipher_name) \
+  { kex, type, sig, cipher, kex_name, sig_name, cipher_name, \
+    kex_name ",ext-info-c,kex-strict-c-v00@openssh.com", \
+    kex_name ",ext-info-c", kex_name ",kex-strict-s-v00@openssh.com", \
+    sig_name ",rsa-sha2-512" }
+
+static const struct algs default_algs =
+  ALGS (GF_KEX_CURVE25519_SHA256, GF_KEY_ED25519, GF_SIG_ED25519,
+        GF_CIPHER_CHACHA20_POLY1305, "curve25519-sha256", "ssh-ed25519",
+        "chacha20-poly1305@openssh.com");
+static const struct algs fips_algs =
+  ALGS (GF_KEX_ECDH_NISTP256_SHA256, GF_KEY_ECDSA_P256, GF_SIG_ECDSA_NISTP256,
+        GF_CIPHER_AES256_GCM, "ecdh-sha2-nistp256", "ecdsa-sha2-nistp256",
+        "aes256-gcm@openssh.com");
+
+static const struct algs *alg;
+static struct lists good_client;	/* Set in main, from alg.  */
 
 static size_t
 kexinit_payload (uint8_t *buf, size_t cap, const struct lists *l)
@@ -212,7 +240,7 @@ test_strict_kex_required (void)
 
   /* No marker.  */
   script_new (&s);
-  l.kex = "curve25519-sha256,ext-info-c";
+  l.kex = alg->kex_unmarked;
   CHECK_EQ (send_ident (&s, IDENT), GF_OK);
   CHECK (send_kexinit (&s, &l) != GF_OK);
   expect_refused (&s, GF_DISCONNECT_KEY_EXCHANGE_FAILED, GF_ERR_PROTOCOL);
@@ -220,7 +248,7 @@ test_strict_kex_required (void)
 
   /* The server's marker from a client does not count.  */
   script_new (&s);
-  l.kex = "curve25519-sha256,kex-strict-s-v00@openssh.com";
+  l.kex = alg->kex_server_marked;
   send_ident (&s, IDENT);
   CHECK (send_kexinit (&s, &l) != GF_OK);
   expect_refused (&s, GF_DISCONNECT_KEY_EXCHANGE_FAILED, GF_ERR_PROTOCOL);
@@ -356,7 +384,7 @@ test_negotiation_refusals (void)
   expect_refused (&s, GF_DISCONNECT_KEY_EXCHANGE_FAILED, GF_ERR_PROTOCOL);
   script_free (&s);
 
-  /* The server has only an Ed25519 key, so an RSA-only client fails.  */
+  /* The server has no RSA key, so an RSA-only client fails.  */
   l = good_client;
   l.hostkey = "rsa-sha2-512,rsa-sha2-256";
   script_new (&s);
@@ -413,14 +441,17 @@ ecdh_init (uint8_t *buf, size_t cap, const uint8_t *q, size_t qlen)
 static void
 test_bad_ecdh_value (void)
 {
-  uint8_t m[64], q[32];
+  uint8_t m[128], q[65];
   struct script s;
   size_t n;
 
   /* The all-zero point: a low-order X25519 value, which would give the
-     all-zero shared secret.  */
+     all-zero shared secret.  In the FIPS profile, a P-256 value of the form
+     of an uncompressed point that is not on the curve.  */
   memset (q, 0, sizeof q);
-  n = ecdh_init (m, sizeof m, q, 32);
+  if (tst_fips ())
+    q[0] = 4;
+  n = ecdh_init (m, sizeof m, q, tst_fips () ? 65 : 32);
   script_new (&s);
   send_ident (&s, IDENT);
   send_kexinit (&s, &good_client);
@@ -558,10 +589,10 @@ struct client
   size_t kil;
   uint8_t server_ki[2048];
   size_t server_kil;
-  uint8_t init[64];
+  uint8_t init[128];
   size_t initlen;
   gf_kex_client *kc;
-  uint8_t rkey[64];
+  uint8_t rkey[64], riv[12];
   int have_rkey;
   int sig_ok;
   struct packets ps;
@@ -581,7 +612,7 @@ client_cb (void *user, const uint8_t *payload, size_t len)
       gf_slice ks, qs, sig;
       gf_kex_secret k;
       struct gf_kex_transcript t;
-      uint8_t h[32], ckey[64];
+      uint8_t h[32], ckey[64], civ[12] = { 0 };
 
       gf_reader_init (&r, payload + 1, len - 1);
       CHECK_EQ (gf_rd_string (&r, &ks), GF_OK);
@@ -600,30 +631,38 @@ client_cb (void *user, const uint8_t *payload, size_t len)
       t.q_c.data = c->init;
       t.q_c.len = c->initlen;
       t.q_s = qs;
-      CHECK_EQ (gf_kex_exchange_hash (GF_KEX_CURVE25519_SHA256, &t, &k, h, 32),
-                GF_OK);
-      c->sig_ok = gf_key_verify (hostkey, GF_SIG_ED25519, h, 32, sig.data,
+      CHECK_EQ (gf_kex_exchange_hash (alg->kex, &t, &k, h, 32), GF_OK);
+      c->sig_ok = gf_key_verify (hostkey, alg->sig, h, 32, sig.data,
                                  sig.len) == GF_OK;
       CHECK_EQ (gf_kex_derive (GF_HASH_SHA256, &k, h, 32, h, 32, 'C', ckey, 64),
                 GF_OK);
       CHECK_EQ (gf_kex_derive (GF_HASH_SHA256, &k, h, 32, h, 32, 'D', c->rkey,
                                64), GF_OK);
+      /* AES-GCM takes IVs as well; ChaCha20-Poly1305 has none.  */
+      if (gf_cipher_iv_len (alg->cipher) > 0)
+        {
+          CHECK_EQ (gf_kex_derive (GF_HASH_SHA256, &k, h, 32, h, 32, 'A', civ,
+                                   sizeof civ), GF_OK);
+          CHECK_EQ (gf_kex_derive (GF_HASH_SHA256, &k, h, 32, h, 32, 'B',
+                                   c->riv, sizeof c->riv), GF_OK);
+        }
       c->have_rkey = 1;
       /* Our NEWKEYS, and then the keys for what we send.  */
       {
         static const uint8_t nk = 21;
 
         CHECK_EQ (send_payload (&c->s, &nk, 1), GF_OK);
-        CHECK_EQ (gf_packet_set_keys (&c->s.out, GF_DIR_WRITE,
-                                      GF_CIPHER_CHACHA20_POLY1305, ckey, 64,
-                                      NULL, 0, 1), GF_OK);
+        CHECK_EQ (gf_packet_set_keys (&c->s.out, GF_DIR_WRITE, alg->cipher,
+                                      ckey, gf_cipher_key_len (alg->cipher),
+                                      civ, gf_cipher_iv_len (alg->cipher), 1),
+                  GF_OK);
       }
       gf_wipe (&k, sizeof k);
     }
   if (c->hs && payload[0] == 21 && c->have_rkey)
-    CHECK_EQ (gf_packet_set_keys (&c->in, GF_DIR_READ,
-                                  GF_CIPHER_CHACHA20_POLY1305, c->rkey, 64,
-                                  NULL, 0, 1), GF_OK);
+    CHECK_EQ (gf_packet_set_keys (&c->in, GF_DIR_READ, alg->cipher, c->rkey,
+                                  gf_cipher_key_len (alg->cipher), c->riv,
+                                  gf_cipher_iv_len (alg->cipher), 1), GF_OK);
   if (ps->n < 16 && len <= sizeof ps->p[0].data)
     {
       ps->p[ps->n].type = payload[0];
@@ -669,11 +708,10 @@ static void
 client_start (struct client *c)
 {
   struct lists l = {
-    "curve25519-sha256,ext-info-c,kex-strict-c-v00@openssh.com",
-    "ssh-ed25519", "chacha20-poly1305@openssh.com", "none", 0
+    alg->kex_first, alg->sig_name, alg->cipher_name, "none", 0
   };
   struct packets ps;
-  uint8_t msg[64];
+  uint8_t msg[128];
   size_t n;
 
   memset (c, 0, sizeof *c);
@@ -688,8 +726,8 @@ client_start (struct client *c)
   CHECK_EQ (ps.p[0].type, 20);
   memcpy (c->server_ki, ps.p[0].data, ps.p[0].len);
   c->server_kil = ps.p[0].len;
-  CHECK_EQ (gf_kex_client_start (&c->kc, GF_KEX_CURVE25519_SHA256, c->init,
-                                 sizeof c->init, &c->initlen), GF_OK);
+  CHECK_EQ (gf_kex_client_start (&c->kc, alg->kex, c->init, sizeof c->init,
+                                 &c->initlen), GF_OK);
   n = init_msg (msg, sizeof msg, c->init, c->initlen);
   CHECK_EQ (send_payload (&c->s, msg, n), GF_OK);
 }
@@ -825,8 +863,7 @@ test_scripted_rekey_rules (void)
   size_t n;
   static const uint8_t data[] = { 94, 1, 2, 3 };
   struct lists l = {
-    "curve25519-sha256", "ssh-ed25519", "chacha20-poly1305@openssh.com",
-    "none", 0
+    alg->kex_name, alg->sig_name, alg->cipher_name, "none", 0
   };
 
   /* A KEXINIT without the first-exchange markers is a proper rekey start,
@@ -917,8 +954,7 @@ test_preauth_rekey_refused (void)
   uint8_t ki[2048];
   size_t n;
   struct lists l = {
-    "curve25519-sha256", "ssh-ed25519", "chacha20-poly1305@openssh.com",
-    "none", 0
+    alg->kex_name, alg->sig_name, alg->cipher_name, "none", 0
   };
 
   client_handshake (&c);
@@ -935,7 +971,11 @@ int
 main (void)
 {
   gf_crypto_start (GF_CRYPTO_DEFAULT);
-  CHECK_EQ (gf_key_generate (&hostkey, GF_KEY_ED25519, 0), GF_OK);
+  alg = tst_fips () ? &fips_algs : &default_algs;
+  good_client = (struct lists) {
+    alg->kex_first, alg->sig_offer, alg->cipher_name, "none", 0
+  };
+  CHECK_EQ (gf_key_generate (&hostkey, alg->keytype, 0), GF_OK);
   test_strict_kex_required ();
   test_terrapin ();
   test_negotiation_refusals ();

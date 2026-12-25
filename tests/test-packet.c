@@ -29,6 +29,13 @@
 
 #define MAXBUF 40000
 
+/* ChaCha20-Poly1305 is not in the FIPS profile.  */
+static int
+left_out (enum gf_cipher c)
+{
+  return c == GF_CIPHER_CHACHA20_POLY1305 && tst_fips ();
+}
+
 struct log
 {
   size_t count;
@@ -107,22 +114,25 @@ test_kat (void)
   kat (&w, &r, vec_payload1, vec_none1_pad, vec_none1);
 
   /* chacha20-poly1305@openssh.com at sequence number 0, then 7 and 8.  */
-  gf_packet_init (&w);
-  gf_packet_init (&r);
-  set_both (&w, GF_DIR_WRITE, GF_CIPHER_CHACHA20_POLY1305);
-  set_both (&r, GF_DIR_READ, GF_CIPHER_CHACHA20_POLY1305);
-  kat (&w, &r, vec_payload1, vec_chacha_seq0_pad1, vec_chacha_seq0_1);
+  if (!left_out (GF_CIPHER_CHACHA20_POLY1305))
+    {
+      gf_packet_init (&w);
+      gf_packet_init (&r);
+      set_both (&w, GF_DIR_WRITE, GF_CIPHER_CHACHA20_POLY1305);
+      set_both (&r, GF_DIR_READ, GF_CIPHER_CHACHA20_POLY1305);
+      kat (&w, &r, vec_payload1, vec_chacha_seq0_pad1, vec_chacha_seq0_1);
 
-  gf_packet_init (&w);
-  gf_packet_init (&r);
-  w.write.seq = r.read.seq = 7;
-  set_both (&w, GF_DIR_WRITE, GF_CIPHER_CHACHA20_POLY1305);
-  set_both (&r, GF_DIR_READ, GF_CIPHER_CHACHA20_POLY1305);
-  kat (&w, &r, vec_payload1, vec_chacha_seq7_pad1, vec_chacha_seq7_1);
-  kat (&w, &r, vec_payload2, vec_chacha_seq7_pad2, vec_chacha_seq7_2);
-  CHECK_EQ (gf_packet_seq (&w, GF_DIR_WRITE), 9);
-  CHECK_EQ (gf_packet_seq (&r, GF_DIR_READ), 9);
-  CHECK_EQ (gf_packet_count (&w, GF_DIR_WRITE), 2);
+      gf_packet_init (&w);
+      gf_packet_init (&r);
+      w.write.seq = r.read.seq = 7;
+      set_both (&w, GF_DIR_WRITE, GF_CIPHER_CHACHA20_POLY1305);
+      set_both (&r, GF_DIR_READ, GF_CIPHER_CHACHA20_POLY1305);
+      kat (&w, &r, vec_payload1, vec_chacha_seq7_pad1, vec_chacha_seq7_1);
+      kat (&w, &r, vec_payload2, vec_chacha_seq7_pad2, vec_chacha_seq7_2);
+      CHECK_EQ (gf_packet_seq (&w, GF_DIR_WRITE), 9);
+      CHECK_EQ (gf_packet_seq (&r, GF_DIR_READ), 9);
+      CHECK_EQ (gf_packet_count (&w, GF_DIR_WRITE), 2);
+    }
 
   /* AES-GCM, with an invocation counter that carries across bytes.  */
   gf_packet_init (&w);
@@ -140,6 +150,13 @@ test_kat (void)
   kat (&w, &r, vec_payload1, vec_pad16_1, vec_gcm256_1);
   kat (&w, &r, vec_payload2, vec_pad16_2, vec_gcm256_2);
   kat (&w, &r, vec_payload1, vec_pad16_1, vec_gcm256_3);
+  /* The counting, which the ChaCha20 vectors check otherwise.  */
+  if (left_out (GF_CIPHER_CHACHA20_POLY1305))
+    {
+      CHECK_EQ (gf_packet_seq (&w, GF_DIR_WRITE), 3);
+      CHECK_EQ (gf_packet_seq (&r, GF_DIR_READ), 3);
+      CHECK_EQ (gf_packet_count (&w, GF_DIR_WRITE), 3);
+    }
 
   /* The key and IV lengths must be exactly right.  */
   gf_packet_init (&w);
@@ -150,7 +167,9 @@ test_kat (void)
   CHECK_EQ (gf_packet_set_keys (&w, GF_DIR_WRITE, GF_CIPHER_AES256_GCM, key,
                                 32, iv, 8, 0), GF_ERR_INVAL);
   CHECK_EQ (gf_packet_set_keys (&w, GF_DIR_WRITE, GF_CIPHER_CHACHA20_POLY1305,
-                                key, 32, NULL, 0, 0), GF_ERR_INVAL);
+                                key, 32, NULL, 0, 0),
+            left_out (GF_CIPHER_CHACHA20_POLY1305) ? GF_ERR_UNSUPPORTED
+                                                   : GF_ERR_INVAL);
   CHECK_EQ (gf_packet_set_keys (&w, GF_DIR_WRITE, GF_CIPHER_NONE, key, 0,
                                 NULL, 0, 0), GF_ERR_UNSUPPORTED);
 }
@@ -244,6 +263,8 @@ test_roundtrip_and_chunks (void)
       struct log expect, got;
       size_t n, chunk;
 
+      if (left_out (all_ciphers[k]))
+        continue;
       keyed (&w, &r, all_ciphers[k]);
       n = make_stream (&w, stream, &expect);
 
@@ -279,6 +300,8 @@ test_tamper (void)
       uint8_t payload[40], pkt[200];
       size_t outlen, i;
 
+      if (left_out (all_ciphers[k]))
+        continue;
       keyed (&w, &r, all_ciphers[k]);
       memset (payload, 0x42, sizeof payload);
       CHECK_EQ (gf_packet_send (&w, payload, sizeof payload, pkt, sizeof pkt,
@@ -414,6 +437,8 @@ test_limits (void)
 
   for (k = 0; k < sizeof all_ciphers / sizeof all_ciphers[0]; k++)
     {
+      if (left_out (all_ciphers[k]))
+        continue;
       keyed (&w, &r, all_ciphers[k]);
       CHECK_EQ (gf_packet_send (&w, payload, 0, out, sizeof out, &outlen),
                 GF_ERR_INVAL);
@@ -480,7 +505,9 @@ test_rekey_in_callback (void)
       c.calls = 0;
       c.reset = reset;
       c.r = &r;
-      keyed (&w, &r, GF_CIPHER_CHACHA20_POLY1305);
+      /* The first keys are of another cipher than the second.  */
+      keyed (&w, &r, left_out (GF_CIPHER_CHACHA20_POLY1305)
+                     ? GF_CIPHER_AES128_GCM : GF_CIPHER_CHACHA20_POLY1305);
       CHECK_EQ (gf_packet_send (&w, payload, 10, stream, sizeof stream,
                                 &outlen), GF_OK);
       n += outlen;

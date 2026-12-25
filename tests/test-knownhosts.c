@@ -30,9 +30,22 @@
 #include <foxtrot/knownhosts.h>
 
 #include "tst-util.h"
+#include "tst-resign.h"
 #include "vectors-knownhosts.h"
 
 #define NOW 1700000000u
+
+/* The CA, the certificates and the file of the vectors.  Their CAs are
+   Ed25519 ones, whose signatures the FIPS profile cannot check: there,
+   fips_vectors puts in the same certificates signed again by ECDSA CAs.  */
+static const char *kh_file = vec_kh_file;
+static const char *kh_ca = vec_kh_ca;
+static const char *cert_good = vec_kh_cert_good;
+static const char *cert_noname = vec_kh_cert_noname;
+static const char *cert_expired = vec_kh_cert_expired;
+static const char *cert_ca2 = vec_kh_cert_ca2;
+static const char *cert_rev = vec_kh_cert_rev;
+static const char *cert_other = vec_kh_cert_other;
 
 static gf_key *
 key_of (const char *text)
@@ -41,6 +54,79 @@ key_of (const char *text)
 
   CHECK_EQ (gf_key_from_text (&k, text, strlen (text), NULL), GF_OK);
   return k;
+}
+
+/* The certificate on the line CERT, signed by an Ed25519 CA, signed again by
+   CA, as a new line in OUT (CAP bytes).  */
+static const char *
+resigned (const char *cert, const gf_key *ca, char *out, size_t cap)
+{
+  static const char alpha[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  uint8_t blob[2048];
+  const char *p = strchr (cert, ' ') + 1;
+  size_t n = 0, len = 0;
+  uint32_t acc = 0;
+  int bits = 0;
+  gf_key *k = NULL;
+
+  for (; *p && *p != '=' && *p != ' ' && n < sizeof blob; p++)
+    {
+      acc = acc << 6 | (uint32_t) (strchr (alpha, *p) - alpha);
+      bits += 6;
+      if (bits >= 8)
+        {
+          bits -= 8;
+          blob[n++] = (uint8_t) (acc >> bits);
+        }
+    }
+  n = tst_resign (blob, n, sizeof blob, ca);
+  out[0] = '\0';
+  CHECK_EQ (gf_key_from_blob (&k, blob, n), GF_OK);
+  CHECK_EQ (gf_key_to_text (k, out, cap, &len), GF_OK);
+  gf_key_free (k);
+  return out;
+}
+
+/* Every FROM in TEXT (CAP bytes) made TO.  */
+static void
+replace (char *text, size_t cap, const char *from, const char *to)
+{
+  size_t fn = strlen (from), tn = strlen (to);
+  char *p = text;
+
+  while ((p = strstr (p, from)) != NULL && strlen (text) - fn + tn < cap)
+    {
+      memmove (p + tn, p + fn, strlen (p + fn) + 1);
+      memcpy (p, to, tn);
+      p += tn;
+    }
+  CHECK (p == NULL);
+}
+
+static void
+fips_vectors (void)
+{
+  static char file[16384], ca_text[512], line[6][1536];
+  gf_key *ca = NULL, *ca2 = NULL;
+  size_t len;
+
+  CHECK_EQ (gf_key_generate (&ca, GF_KEY_ECDSA_P256, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&ca2, GF_KEY_ECDSA_P256, 0), GF_OK);
+  CHECK_EQ (gf_key_to_text (ca, ca_text, sizeof ca_text, &len), GF_OK);
+  kh_ca = ca_text;
+  cert_good = resigned (vec_kh_cert_good, ca, line[0], sizeof line[0]);
+  cert_noname = resigned (vec_kh_cert_noname, ca, line[1], sizeof line[1]);
+  cert_expired = resigned (vec_kh_cert_expired, ca, line[2], sizeof line[2]);
+  cert_ca2 = resigned (vec_kh_cert_ca2, ca2, line[3], sizeof line[3]);
+  cert_rev = resigned (vec_kh_cert_rev, ca, line[4], sizeof line[4]);
+  cert_other = resigned (vec_kh_cert_other, ca, line[5], sizeof line[5]);
+  snprintf (file, sizeof file, "%s", vec_kh_file);
+  replace (file, sizeof file, vec_kh_ca, kh_ca);
+  replace (file, sizeof file, vec_kh_cert_good, cert_good);
+  kh_file = file;
+  gf_key_free (ca);
+  gf_key_free (ca2);
 }
 
 static gf_knownhosts *
@@ -81,7 +167,7 @@ test_names (void)
   static const char tag[] = "epr";
   size_t bad = 0, q, t;
 
-  kh = table (vec_kh_file, &bad);
+  kh = table (kh_file, &bad);
   CHECK_EQ (bad, 8);
   k[0] = key_of (vec_kh_e);
   k[1] = key_of (vec_kh_p);
@@ -144,8 +230,8 @@ test_names (void)
 static void
 test_revoked (void)
 {
-  gf_knownhosts *kh = table (vec_kh_file, NULL);
-  gf_key *rev = key_of (vec_kh_rev), *c = key_of (vec_kh_cert_rev);
+  gf_knownhosts *kh = table (kh_file, NULL);
+  gf_key *rev = key_of (vec_kh_rev), *c = key_of (cert_rev);
   gf_key *e = key_of (vec_kh_e);
   char text[512];
 
@@ -161,10 +247,10 @@ test_revoked (void)
   EXPECT (kh, "example.org", 22, rev, GF_HOST_REVOKED, NOW);
   gf_knownhosts_free (kh);
   snprintf (text, sizeof text, "@cert-authority *.net %s\n@revoked *.net %s\n",
-            vec_kh_ca, vec_kh_ca);
+            kh_ca, kh_ca);
   kh = table (text, NULL);
   {
-    gf_key *g = key_of (vec_kh_cert_good);
+    gf_key *g = key_of (cert_good);
 
     EXPECT (kh, "host.ca.example.net", 22, g, GF_HOST_REVOKED, NOW);
     gf_key_free (g);
@@ -185,10 +271,10 @@ test_revoked (void)
 static void
 test_certificates (void)
 {
-  gf_knownhosts *kh = table (vec_kh_file, NULL);
-  gf_key *good = key_of (vec_kh_cert_good), *noname = key_of (vec_kh_cert_noname);
-  gf_key *expired = key_of (vec_kh_cert_expired), *ca2 = key_of (vec_kh_cert_ca2);
-  gf_key *other = key_of (vec_kh_cert_other), *e = key_of (vec_kh_e);
+  gf_knownhosts *kh = table (kh_file, NULL);
+  gf_key *good = key_of (cert_good), *noname = key_of (cert_noname);
+  gf_key *expired = key_of (cert_expired), *ca2 = key_of (cert_ca2);
+  gf_key *other = key_of (cert_other), *e = key_of (vec_kh_e);
 
   /* The CA's pattern covers *.ca.example.net; the certificate names two
      hosts, one by a wildcard.  */
@@ -221,9 +307,10 @@ test_certificates (void)
   gf_knownhosts_free (kh);
   {
     char text[512];
-    gf_key *ca = key_of (vec_kh_ca);
+    gf_key *ca = key_of (kh_ca);
 
-    snprintf (text, sizeof text, "@cert-authority host.ca.example.net %s\n", vec_kh_ca);
+    snprintf (text, sizeof text, "@cert-authority host.ca.example.net %s\n",
+              kh_ca);
     kh = table (text, NULL);
     EXPECT (kh, "host.ca.example.net", 22, ca, GF_HOST_CHANGED, NOW);
     EXPECT (kh, "host.ca.example.net", 22, good, GF_HOST_MATCH, NOW);
@@ -241,24 +328,32 @@ test_certificates (void)
 static void
 test_sigalgs (void)
 {
-  gf_knownhosts *kh = table (vec_kh_file, NULL);
+  gf_knownhosts *kh = table (kh_file, NULL);
   enum gf_sigalg a[16];
   size_t n, nd;
 
-  /* Known by an Ed25519 key only: that and nothing else.  */
+  /* Known by an Ed25519 key only: that and nothing else.  The FIPS profile
+     cannot check such a key, and has nothing to offer.  */
   n = gf_knownhosts_sigalgs (kh, "example.org", 22, a, 16);
-  CHECK_EQ (n, 1);
-  CHECK_EQ (a[0], GF_SIG_ED25519);
+  if (tst_fips ())
+    CHECK_EQ (n, 0);
+  else
+    {
+      CHECK_EQ (n, 1);
+      CHECK_EQ (a[0], GF_SIG_ED25519);
+    }
   n = gf_knownhosts_sigalgs (kh, "a.corp.example.com", 22, a, 16);
   CHECK_EQ (n, 1);
   CHECK_EQ (a[0], GF_SIG_ECDSA_NISTP256);
   n = gf_knownhosts_sigalgs (kh, "bastion.example.org", 2222, a, 16);
   CHECK_EQ (n, 2);
   CHECK (a[0] == GF_SIG_RSA_SHA2_512 && a[1] == GF_SIG_RSA_SHA2_256);
-  /* Known by a CA: the certificate algorithms.  */
+  /* Known by a CA: the certificate algorithms (one fewer in the FIPS
+     profile, without Ed25519).  */
   n = gf_knownhosts_sigalgs (kh, "host.ca.example.net", 22, a, 16);
-  CHECK_EQ (n, 5);
-  CHECK (gf_sigalg_is_cert (a[0]) && gf_sigalg_is_cert (a[4]));
+  CHECK_EQ (n, tst_fips () ? 4 : 5);
+  CHECK (gf_sigalg_is_cert (a[0])
+         && gf_sigalg_is_cert (a[tst_fips () ? 3 : 4]));
   /* Unknown: the whole list; the revoked line does not make a host known.  */
   (void) gf_policy_default_sigalgs (&nd);
   n = gf_knownhosts_sigalgs (kh, "who.example.net", 22, a, 16);
@@ -273,10 +368,10 @@ test_sigalgs (void)
     char text[512];
 
     snprintf (text, sizeof text, "h.example.net %s\n@cert-authority h.example.net %s\n",
-              vec_kh_p, vec_kh_ca);
+              vec_kh_p, kh_ca);
     kh = table (text, NULL);
     n = gf_knownhosts_sigalgs (kh, "h.example.net", 22, a, 16);
-    CHECK_EQ (n, 6);
+    CHECK_EQ (n, tst_fips () ? 5 : 6);
     CHECK_EQ (a[0], GF_SIG_ECDSA_NISTP256);
     gf_knownhosts_free (kh);
   }
@@ -287,7 +382,8 @@ static void
 test_format (void)
 {
   gf_knownhosts *kh = table ("", NULL), *back;
-  gf_key *e = key_of (vec_kh_e), *p = key_of (vec_kh_p), *c = key_of (vec_kh_cert_good);
+  gf_key *e = key_of (vec_kh_e), *p = key_of (vec_kh_p);
+  gf_key *c = key_of (cert_good);
   char line[1024];
   size_t n;
   int hash;
@@ -442,7 +538,7 @@ test_syntax (void)
   CHECK_EQ (gf_knownhosts_load (kh, text, strlen (text), &bad), GF_OK);
   CHECK_EQ (bad, 0);
   snprintf (text, sizeof text, "two.example.org %s\nthree.example.org %s\n",
-            vec_kh_e, vec_kh_cert_good);
+            vec_kh_e, cert_good);
   CHECK_EQ (gf_knownhosts_load (kh, text, strlen (text), &bad), GF_OK);
   CHECK_EQ (bad, 1);
   EXPECT (kh, "one.example.org", 22, e, GF_HOST_MATCH, NOW);
@@ -473,6 +569,8 @@ int
 main (void)
 {
   gf_crypto_start (GF_CRYPTO_DEFAULT);
+  if (tst_fips ())
+    fips_vectors ();
   test_names ();
   test_revoked ();
   test_certificates ();

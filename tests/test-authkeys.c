@@ -34,6 +34,7 @@
 #include <foxtrot/authkeys.h>
 
 #include "tst-util.h"
+#include "tst-resign.h"
 #include "vectors-cert.h"
 /* Both define vec_msg.  */
 #define vec_msg vec_msg_sk
@@ -92,8 +93,23 @@ cert_of (const char *hex)
 {
   static uint8_t b[4096];
   gf_key *k = NULL;
-  size_t n = tst_unhex (hex, b, sizeof b);
+  size_t n = tst_cert_blob (hex, b, sizeof b);
 
+  CHECK_EQ (gf_key_from_blob (&k, b, n), GF_OK);
+  return k;
+}
+
+/* The key of the CA of what cert_of reads: HEX, or in FIPS the P-256 one.  */
+static gf_key *
+ca_of (const char *hex)
+{
+  const uint8_t *b;
+  gf_key *k = NULL;
+  size_t n;
+
+  if (!tst_fips ())
+    return cert_of (hex);
+  b = gf_key_blob (tst_fips_ca (), &n);
   CHECK_EQ (gf_key_from_blob (&k, b, n), GF_OK);
   return k;
 }
@@ -103,7 +119,7 @@ static const char *
 ca_text (void)
 {
   static char text[512];
-  gf_key *ca = cert_of (vec_ca_ed_blob);
+  gf_key *ca = ca_of (vec_ca_ed_blob);
   size_t n;
 
   CHECK_EQ (gf_key_to_text (ca, text, sizeof text, &n), GF_OK);
@@ -764,7 +780,7 @@ test_security_keys (void)
   /* verify-required on the certificate, with nothing about it on the line.  */
   {
     gf_key *skcert = cert_of (vec_sk_ed_cert_uv);
-    gf_key *ca = cert_of (vec_sk_ca_blob);
+    gf_key *ca = ca_of (vec_sk_ca_blob);
     char text[512];
     size_t n;
     gf_auth_request req;
@@ -823,5 +839,6 @@ main (void)
   test_cert_authority ();
   test_security_keys ();
   test_arguments ();
+  tst_fips_ca_free ();
   TST_DONE ();
 }

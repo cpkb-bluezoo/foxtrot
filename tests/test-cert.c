@@ -30,6 +30,7 @@
 #include <foxtrot/key.h>
 
 #include "tst-util.h"
+#include "tst-resign.h"
 #include "vectors-cert.h"
 
 #define BLOBMAX 4096
@@ -47,7 +48,7 @@ static gf_key *
 load_cert (const char *hex)
 {
   static uint8_t blob[BLOBMAX];
-  size_t n = hexbuf (hex, blob, sizeof blob);
+  size_t n = tst_cert_blob (hex, blob, sizeof blob);
   gf_key *k = NULL;
   int rc = gf_key_from_blob (&k, blob, n);
 
@@ -248,6 +249,9 @@ check_signing (const char *cert_hex, const char *priv, const char *const *sigs,
   size_t i, n, mn;
   size_t na;
   const enum gf_sigalg *algs;
+  /* FIPS: the certificate is held and attached, and signs and verifies
+     nothing.  */
+  int excluded = tst_fips () && cert_algs[0] == GF_SIG_ED25519_CERT;
 
   if (cert == NULL)
     return;
@@ -267,13 +271,23 @@ check_signing (const char *cert_hex, const char *priv, const char *const *sigs,
   CHECK (gf_key_has_private (both) && gf_key_is_certificate (both));
   CHECK (gf_key_equal (both, cert));
   algs = gf_key_sigalgs (both, &na);
-  CHECK_EQ (na, nalgs);
+  CHECK_EQ (na, excluded ? 0 : nalgs);
   for (i = 0; i < nalgs && i < na; i++)
     CHECK_EQ (algs[i], cert_algs[i]);
   algs = gf_key_sigalgs (cert, &na);
-  CHECK_EQ (na, nalgs);
+  CHECK_EQ (na, excluded ? 0 : nalgs);
+  if (excluded)
+    {
+      n = hexbuf (sigs[0], sig, sizeof sig);
+      CHECK_EQ (gf_key_verify (cert, cert_algs[0], msg, msglen, sig, n),
+                GF_ERR_UNSUPPORTED);
+      CHECK_EQ (gf_key_verify (plain, plain_algs[0], msg, msglen, sig, n),
+                GF_ERR_UNSUPPORTED);
+      CHECK_EQ (gf_key_sign (both, cert_algs[0], msg, msglen, mine,
+                             sizeof mine, &mn), GF_ERR_UNSUPPORTED);
+    }
 
-  for (i = 0; i < nalgs; i++)
+  for (i = 0; !excluded && i < nalgs; i++)
     {
       n = hexbuf (sigs[i], sig, sizeof sig);
       /* Their signature, checked against our certificate key.  */
@@ -415,7 +429,7 @@ test_tamper (void)
   for (c = 0; c < 3; c++)
     {
       static uint8_t blob[BLOBMAX], copy[BLOBMAX];
-      size_t n = hexbuf (certs[c], blob, sizeof blob), i;
+      size_t n = tst_cert_blob (certs[c], blob, sizeof blob), i;
       int bad = 0;
 
       for (i = 0; i < n; i++)
@@ -451,6 +465,13 @@ test_tamper (void)
         gf_key_free (k);
       }
     }
+}
+
+/* What the certificates built here are signed with: FIPS has no Ed25519.  */
+static enum gf_keytype
+built_ca_type (void)
+{
+  return tst_fips () ? GF_KEY_ECDSA_P256 : GF_KEY_ED25519;
 }
 
 /* ---------------------------------------------------------------- */
@@ -503,8 +524,9 @@ build (uint8_t *buf, size_t cap, gf_key *ca, gf_key *other, const struct spec *s
   else
     gf_wr_string (&w, cab, cabl);
   signed_len = w.len;
-  CHECK_EQ (gf_key_sign (signer, GF_SIG_ED25519, buf, signed_len, sigbuf,
-                         sizeof sigbuf, &sl), GF_OK);
+  CHECK_EQ (gf_key_sign (signer,
+                         tst_fips () ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519,
+                         buf, signed_len, sigbuf, sizeof sigbuf, &sl), GF_OK);
   gf_wr_string (&w, sigbuf, sl);
   if (sp->trailing)
     gf_wr_u8 (&w, 0);
@@ -521,8 +543,8 @@ test_structure (void)
   struct spec sp;
   size_t n;
 
-  CHECK_EQ (gf_key_generate (&ca, GF_KEY_ED25519, 0), GF_OK);
-  CHECK_EQ (gf_key_generate (&other, GF_KEY_ED25519, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&ca, built_ca_type (), 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&other, built_ca_type (), 0), GF_OK);
   gf_writer_init (&w, pr, sizeof pr);
   gf_wr_cstring (&w, "alice");
   memset (&sp, 0, sizeof sp);
@@ -820,8 +842,8 @@ test_options (void)
       gf_key_free (k);
     }
 
-  CHECK_EQ (gf_key_generate (&ca, GF_KEY_ED25519, 0), GF_OK);
-  CHECK_EQ (gf_key_generate (&other, GF_KEY_ED25519, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&ca, built_ca_type (), 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&other, built_ca_type (), 0), GF_OK);
   {
     static const struct
     {
@@ -937,5 +959,6 @@ main (void)
   test_structure ();
   test_options ();
   test_wildmatch_via_principals ();
+  tst_fips_ca_free ();
   TST_DONE ();
 }

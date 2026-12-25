@@ -66,13 +66,25 @@ gfb_ready (void)
 }
 
 int
-gfb_start (void)
+gfb_fips (void)
 {
+  return gfb_ready () == GF_OK && gcry_fips_mode_active ();
+}
+
+int
+gfb_start (int fips)
+{
+  int running = gcry_control (GCRYCTL_INITIALIZATION_FINISHED_P);
+
+  /* FIPS mode can be asked for only before libgcrypt is initialized, and
+     before the version check, which starts it.  */
+  if (fips && !running)
+    gcry_control (GCRYCTL_FORCE_FIPS_MODE, 0);
   if (!gcry_check_version (GF_MIN_GCRYPT))
     return GF_ERR_CRYPTO;
-  if (!gcry_control (GCRYCTL_INITIALIZATION_FINISHED_P))
+  if (!running)
     gcry_control (GCRYCTL_INITIALIZATION_FINISHED, 0);
-  return GF_OK;
+  return fips && !gcry_fips_mode_active () ? GF_ERR_UNSUPPORTED : GF_OK;
 }
 
 int
@@ -237,16 +249,36 @@ gfb_poly1305 (const uint8_t key[32], const uint8_t *data, size_t len,
   return r;
 }
 
+/* Give the context its nonce.  The protocol makes it (RFC 5647: a fixed
+   field and a counter), and libgcrypt's FIPS mode will not take such a nonce
+   with gcry_cipher_setiv to encrypt under: it wants to have made the IV
+   itself.  So there the nonce is handed over as the fixed field of an IV it
+   generates with nothing added, which gives the same bytes;
+   gcry_cipher_geniv then says what it will use.  Returns nonzero on
+   failure.  */
+static int
+gcm_nonce (gcry_cipher_hd_t h, const uint8_t iv[12], int seal)
+{
+  uint8_t used[12];
+
+  if (!seal || !gcry_fips_mode_active ())
+    return gcry_cipher_setiv (h, iv, 12) != 0;
+  return gcry_cipher_setup_geniv (h, GCRY_CIPHER_GENIV_METHOD_CONCAT,
+                                  iv, 12, used, 0)
+    || gcry_cipher_geniv (h, used, sizeof used)
+    || memcmp (used, iv, sizeof used) != 0;
+}
+
 static int
 gcm_new (gcry_cipher_hd_t *h, const uint8_t *key, size_t keylen,
-         const uint8_t iv[12], const uint8_t *aad, size_t aadlen)
+         const uint8_t iv[12], const uint8_t *aad, size_t aadlen, int seal)
 {
   if (gcry_cipher_open (h, keylen == 16 ? GCRY_CIPHER_AES128
                                         : GCRY_CIPHER_AES256,
                         GCRY_CIPHER_MODE_GCM, GCRY_CIPHER_SECURE))
     return GF_ERR_CRYPTO;
   if (gcry_cipher_setkey (*h, key, keylen)
-      || gcry_cipher_setiv (*h, iv, 12)
+      || gcm_nonce (*h, iv, seal)
       || (aadlen > 0 && gcry_cipher_authenticate (*h, aad, aadlen)))
     {
       gcry_cipher_close (*h);
@@ -261,7 +293,7 @@ gfb_gcm_seal (const uint8_t *key, size_t keylen, const uint8_t iv[12],
               uint8_t tag[16])
 {
   gcry_cipher_hd_t h;
-  int r = gcm_new (&h, key, keylen, iv, aad, aadlen);
+  int r = gcm_new (&h, key, keylen, iv, aad, aadlen, 1);
 
   if (r != GF_OK)
     return r;
@@ -278,7 +310,7 @@ gfb_gcm_open (const uint8_t *key, size_t keylen, const uint8_t iv[12],
               const uint8_t tag[16])
 {
   gcry_cipher_hd_t h;
-  int r = gcm_new (&h, key, keylen, iv, aad, aadlen);
+  int r = gcm_new (&h, key, keylen, iv, aad, aadlen, 0);
 
   if (r != GF_OK)
     return r;

@@ -108,24 +108,36 @@ test_make_and_parse (void)
   size_t n = ours (buf, sizeof buf, 0, 1, NULL), n2;
 
   CHECK_EQ (gf_kexinit_parse (buf, n, &k), GF_OK);
-  CHECK (gf_namelist_contains (k.kex, "mlkem768x25519-sha256"));
+  /* The FIPS profile offers neither X25519, Ed25519 nor ChaCha20.  */
+  CHECK_EQ (gf_namelist_contains (k.kex, "mlkem768x25519-sha256"),
+            !tst_fips ());
 #ifdef HAVE_SNTRUP761
-  CHECK (gf_namelist_contains (k.kex, "sntrup761x25519-sha512"));
-  CHECK (gf_namelist_contains (k.kex, "sntrup761x25519-sha512@openssh.com"));
+  CHECK_EQ (gf_namelist_contains (k.kex, "sntrup761x25519-sha512"),
+            !tst_fips ());
+  CHECK_EQ (gf_namelist_contains (k.kex, "sntrup761x25519-sha512@openssh.com"),
+            !tst_fips ());
 #else
   CHECK (!gf_namelist_contains (k.kex, "sntrup761x25519-sha512"));
   CHECK (!gf_namelist_contains (k.kex, "sntrup761x25519-sha512@openssh.com"));
 #endif
-  CHECK (gf_namelist_contains (k.kex, "curve25519-sha256"));
+  CHECK_EQ (gf_namelist_contains (k.kex, "curve25519-sha256"), !tst_fips ());
+  if (tst_fips ())
+    {
+      CHECK (gf_namelist_contains (k.kex, "mlkem768nistp256-sha256"));
+      CHECK (gf_namelist_contains (k.kex, "ecdh-sha2-nistp256"));
+      CHECK (gf_namelist_contains (k.hostkey, "ecdsa-sha2-nistp256"));
+      CHECK (gf_namelist_contains (k.enc_c2s, "aes256-gcm@openssh.com"));
+    }
   CHECK (gf_namelist_contains (k.kex, "kex-strict-c-v00@openssh.com"));
   CHECK (gf_namelist_contains (k.kex, "ext-info-c"));
   CHECK (!gf_namelist_contains (k.kex, "kex-strict-s-v00@openssh.com"));
   CHECK (!gf_namelist_contains (k.kex, "diffie-hellman-group14-sha256"));
   CHECK (!gf_namelist_contains (k.kex, "curve25519-sha256@libssh.org"));
-  CHECK (gf_namelist_contains (k.hostkey, "ssh-ed25519"));
+  CHECK_EQ (gf_namelist_contains (k.hostkey, "ssh-ed25519"), !tst_fips ());
   CHECK (gf_namelist_contains (k.hostkey, "rsa-sha2-256"));
   CHECK (!gf_namelist_contains (k.hostkey, "ssh-rsa"));
-  CHECK (gf_namelist_contains (k.enc_c2s, "chacha20-poly1305@openssh.com"));
+  CHECK_EQ (gf_namelist_contains (k.enc_c2s, "chacha20-poly1305@openssh.com"),
+            !tst_fips ());
   CHECK (!gf_namelist_contains (k.enc_c2s, "aes128-ctr"));
   CHECK_EQ (k.mac_c2s.len, 0);
   CHECK (gf_slice_equals (k.comp_s2c, "none"));
@@ -153,17 +165,22 @@ test_make_prefs (void)
 {
   uint8_t buf[2048];
   struct gf_kexinit k;
-  static const enum gf_kex kx[] = { GF_KEX_CURVE25519_SHA256 };
-  static const enum gf_sigalg sg[] = { GF_SIG_ED25519 };
+  const int fips = tst_fips ();
+  const enum gf_kex kx[] = { fips ? GF_KEX_ECDH_NISTP256_SHA256
+                             : GF_KEX_CURVE25519_SHA256 };
+  const enum gf_sigalg sg[] = { fips ? GF_SIG_ECDSA_NISTP256
+                                : GF_SIG_ED25519 };
   static const enum gf_cipher ci[] = { GF_CIPHER_AES256_GCM };
   struct gf_kex_prefs p = { kx, 1, sg, 1, ci, 1 };
   size_t n;
 
   n = ours (buf, sizeof buf, 0, 1, &p);
   CHECK_EQ (gf_kexinit_parse (buf, n, &k), GF_OK);
-  CHECK (gf_namelist_contains (k.kex, "curve25519-sha256"));
+  CHECK (gf_namelist_contains (k.kex, fips ? "ecdh-sha2-nistp256"
+                               : "curve25519-sha256"));
   CHECK (!gf_namelist_contains (k.kex, "mlkem768x25519-sha256"));
-  CHECK (gf_slice_equals (k.hostkey, "ssh-ed25519"));
+  CHECK (gf_slice_equals (k.hostkey,
+                          fips ? "ecdsa-sha2-nistp256" : "ssh-ed25519"));
   CHECK (gf_slice_equals (k.enc_c2s, "aes256-gcm@openssh.com"));
 
   /* Values outside the policy are refused; empty lists too.  */
@@ -195,10 +212,14 @@ test_negotiate_defaults (void)
   CHECK_EQ (gf_kexinit_parse (cb, cn, &c), GF_OK);
   CHECK_EQ (gf_kexinit_parse (sb, sn, &s), GF_OK);
   CHECK_EQ (gf_kexinit_negotiate (&c, &s, 1, &a), GF_OK);
-  CHECK_EQ (a.kex, GF_KEX_MLKEM768X25519_SHA256);
-  CHECK_EQ (a.hostkey, GF_SIG_ED25519);
-  CHECK_EQ (a.c2s, GF_CIPHER_CHACHA20_POLY1305);
-  CHECK_EQ (a.s2c, GF_CIPHER_CHACHA20_POLY1305);
+  CHECK_EQ (a.kex, tst_fips () ? GF_KEX_MLKEM768NISTP256_SHA256
+                   : GF_KEX_MLKEM768X25519_SHA256);
+  CHECK_EQ (a.hostkey,
+            tst_fips () ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519);
+  CHECK_EQ (a.c2s, tst_fips () ? GF_CIPHER_AES256_GCM
+                   : GF_CIPHER_CHACHA20_POLY1305);
+  CHECK_EQ (a.s2c, tst_fips () ? GF_CIPHER_AES256_GCM
+                   : GF_CIPHER_CHACHA20_POLY1305);
   CHECK (a.ext_info);
 }
 
@@ -208,10 +229,13 @@ test_negotiate_openssh (void)
   struct gf_algs a;
   uint8_t cb[2048], sb[2048];
   struct gf_kexinit c, s;
-  /* A server whose host key is a plain Ed25519 one: it offers no
-     certificate algorithms, which OpenSSH lists first.  */
-  static const enum gf_sigalg plain[] = { GF_SIG_ED25519 };
-  static const struct gf_kex_prefs plain_prefs = { NULL, 0, plain, 1, NULL, 0 };
+  const int fips = tst_fips ();
+  /* A server whose host key is a plain Ed25519 one (ECDSA in the FIPS
+     profile): it offers no certificate algorithms, which OpenSSH lists
+     first.  */
+  const enum gf_sigalg plain[] = { fips ? GF_SIG_ECDSA_NISTP256
+                                   : GF_SIG_ED25519 };
+  const struct gf_kex_prefs plain_prefs = { NULL, 0, plain, 1, NULL, 0 };
   size_t sn = ours (sb, sizeof sb, 1, 1, &plain_prefs), cn;
 
   /* An OpenSSH 9.6 client against us: the sntrup hybrid under the name it
@@ -220,13 +244,17 @@ test_negotiate_openssh (void)
   CHECK_EQ (gf_kexinit_parse (cb, cn, &c), GF_OK);
   CHECK_EQ (gf_kexinit_parse (sb, sn, &s), GF_OK);
   CHECK_EQ (gf_kexinit_negotiate (&c, &s, 1, &a), GF_OK);
+  /* In the FIPS profile, the first of its methods, algorithms and ciphers
+     that is approved.  */
 #ifdef HAVE_SNTRUP761
-  CHECK_EQ (a.kex, GF_KEX_SNTRUP761X25519_SHA512);
+  CHECK_EQ (a.kex, fips ? GF_KEX_ECDH_NISTP256_SHA256
+                   : GF_KEX_SNTRUP761X25519_SHA512);
 #else
-  CHECK_EQ (a.kex, GF_KEX_CURVE25519_SHA256);	/* Its next.  */
+  CHECK_EQ (a.kex, fips ? GF_KEX_ECDH_NISTP256_SHA256
+                   : GF_KEX_CURVE25519_SHA256);	/* Its next.  */
 #endif
-  CHECK_EQ (a.hostkey, GF_SIG_ED25519);
-  CHECK_EQ (a.c2s, GF_CIPHER_CHACHA20_POLY1305);
+  CHECK_EQ (a.hostkey, plain[0]);
+  CHECK_EQ (a.c2s, fips ? GF_CIPHER_AES128_GCM : GF_CIPHER_CHACHA20_POLY1305);
   CHECK (a.ext_info);
 
   /* Offering the certificate algorithms too (a server with a host
@@ -234,21 +262,28 @@ test_negotiate_openssh (void)
   sn = ours (sb, sizeof sb, 1, 1, NULL);
   CHECK_EQ (gf_kexinit_parse (sb, sn, &s), GF_OK);
   CHECK_EQ (gf_kexinit_negotiate (&c, &s, 1, &a), GF_OK);
-  CHECK_EQ (a.hostkey, GF_SIG_ED25519_CERT);
+  CHECK_EQ (a.hostkey,
+            fips ? GF_SIG_ECDSA_NISTP256_CERT : GF_SIG_ED25519_CERT);
 
   /* The same client without the sntrup hybrid: curve25519-sha256.  */
   {
     struct lists l = openssh96;
 
-    l.kex = "curve25519-sha256,ext-info-c,kex-strict-c-v00@openssh.com";
-    l.hostkey = "rsa-sha2-256,ssh-ed25519";
+    l.kex = fips ? "ecdh-sha2-nistp256,ext-info-c,kex-strict-c-v00@openssh.com"
+      : "curve25519-sha256,ext-info-c,kex-strict-c-v00@openssh.com";
+    l.hostkey = fips ? "rsa-sha2-256,ecdsa-sha2-nistp256"
+      : "rsa-sha2-256,ssh-ed25519";
     l.enc = "aes128-gcm@openssh.com,aes256-gcm@openssh.com";
     CHECK_EQ (negotiate (&l, &(struct lists) {
-                "mlkem768x25519-sha256,curve25519-sha256,"
+                fips ? "mlkem768nistp256-sha256,ecdh-sha2-nistp256,"
+                "kex-strict-s-v00@openssh.com"
+                : "mlkem768x25519-sha256,curve25519-sha256,"
                 "kex-strict-s-v00@openssh.com",
-                "ssh-ed25519,rsa-sha2-256", "aes256-gcm@openssh.com",
+                fips ? "ecdsa-sha2-nistp256,rsa-sha2-256"
+                : "ssh-ed25519,rsa-sha2-256", "aes256-gcm@openssh.com",
                 "none", 0 }, 1, &a), GF_OK);
-    CHECK_EQ (a.kex, GF_KEX_CURVE25519_SHA256);
+    CHECK_EQ (a.kex, fips ? GF_KEX_ECDH_NISTP256_SHA256
+                     : GF_KEX_CURVE25519_SHA256);
     /* The client's order wins over the server's, among what both have.  */
     CHECK_EQ (a.hostkey, GF_SIG_RSA_SHA2_256);
     CHECK_EQ (a.c2s, GF_CIPHER_AES256_GCM);
@@ -259,14 +294,21 @@ static void
 test_negotiate_refusals (void)
 {
   struct gf_algs a;
-  struct lists good = {
-    "curve25519-sha256,kex-strict-c-v00@openssh.com", "ssh-ed25519",
-    "chacha20-poly1305@openssh.com", "none", 0
-  };
-  struct lists sgood = {
-    "curve25519-sha256,kex-strict-s-v00@openssh.com", "ssh-ed25519",
-    "chacha20-poly1305@openssh.com", "none", 0
-  };
+  /* One algorithm of each kind: the refusals here are about other things, so
+     the FIPS profile takes one it has.  */
+  const int fips = tst_fips ();
+  const char *kex = fips ? "ecdh-sha2-nistp256" : "curve25519-sha256";
+  const char *ckex = fips
+    ? "ecdh-sha2-nistp256,kex-strict-c-v00@openssh.com"
+    : "curve25519-sha256,kex-strict-c-v00@openssh.com";
+  const char *skex = fips
+    ? "ecdh-sha2-nistp256,kex-strict-s-v00@openssh.com"
+    : "curve25519-sha256,kex-strict-s-v00@openssh.com";
+  const char *host = fips ? "ecdsa-sha2-nistp256" : "ssh-ed25519";
+  const char *enc = fips ? "aes256-gcm@openssh.com"
+    : "chacha20-poly1305@openssh.com";
+  struct lists good = { ckex, host, enc, "none", 0 };
+  struct lists sgood = { skex, host, enc, "none", 0 };
   struct lists c, s;
 
   CHECK_EQ (negotiate (&good, &sgood, 1, &a), GF_OK);
@@ -280,13 +322,17 @@ test_negotiate_refusals (void)
   c.hostkey = "sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com";
   s.hostkey = c.hostkey;
   CHECK_EQ (negotiate (&c, &s, 1, &a), GF_ERR_UNSUPPORTED);
-  c.hostkey = "sk-ssh-ed25519@openssh.com,ssh-ed25519";
-  s.hostkey = "sk-ssh-ed25519@openssh.com,ssh-ed25519";
+  c.hostkey = fips ? "sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp256"
+    : "sk-ssh-ed25519@openssh.com,ssh-ed25519";
+  s.hostkey = c.hostkey;
   CHECK_EQ (negotiate (&c, &s, 1, &a), GF_OK);
-  CHECK_EQ (a.hostkey, GF_SIG_ED25519);
+  CHECK_EQ (a.hostkey, fips ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519);
   {
     /* Nor will we offer one.  */
-    static const enum gf_sigalg sk[] = { GF_SIG_ED25519, GF_SIG_SK_ED25519 };
+    const enum gf_sigalg sk[] = {
+      fips ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519,
+      fips ? GF_SIG_SK_ECDSA_NISTP256 : GF_SIG_SK_ED25519
+    };
     static const enum gf_sigalg skc[] = { GF_SIG_SK_ECDSA_NISTP256_CERT };
     struct gf_kex_prefs p = { NULL, 0, sk, 2, NULL, 0 };
     uint8_t buf[2048];
@@ -317,28 +363,32 @@ test_negotiate_refusals (void)
   CHECK_EQ (negotiate (&c, &s, 1, &a), GF_ERR_UNSUPPORTED);
   /* A legacy name first does not stop a modern one after it.  */
   c = good;
-  c.enc = "aes128-ctr,chacha20-poly1305@openssh.com";
-  c.kex = "diffie-hellman-group14-sha1,curve25519-sha256,"
-          "kex-strict-c-v00@openssh.com";
+  c.enc = fips ? "aes128-ctr,aes256-gcm@openssh.com"
+    : "aes128-ctr,chacha20-poly1305@openssh.com";
+  c.kex = fips ? "diffie-hellman-group14-sha1,ecdh-sha2-nistp256,"
+    "kex-strict-c-v00@openssh.com"
+    : "diffie-hellman-group14-sha1,curve25519-sha256,"
+    "kex-strict-c-v00@openssh.com";
   CHECK_EQ (negotiate (&c, &sgood, 1, &a), GF_OK);
-  CHECK_EQ (a.kex, GF_KEX_CURVE25519_SHA256);
+  CHECK_EQ (a.kex, fips ? GF_KEX_ECDH_NISTP256_SHA256
+                   : GF_KEX_CURVE25519_SHA256);
   /* Prefix of a name is not the name.  */
   c = good;
-  c.enc = "chacha20-poly1305";
+  c.enc = fips ? "aes256-gcm" : "chacha20-poly1305";
   CHECK_EQ (negotiate (&c, &sgood, 1, &a), GF_ERR_UNSUPPORTED);
 
   /* Strict key exchange is required in the first exchange.  */
   c = good;
-  c.kex = "curve25519-sha256";
+  c.kex = kex;
   CHECK_EQ (negotiate (&c, &sgood, 1, &a), GF_ERR_PROTOCOL);
   s = sgood;
-  s.kex = "curve25519-sha256";
+  s.kex = kex;
   CHECK_EQ (negotiate (&good, &s, 1, &a), GF_ERR_PROTOCOL);
   /* The wrong side's marker does not count.  */
-  s.kex = "curve25519-sha256,kex-strict-c-v00@openssh.com";
+  s.kex = ckex;
   CHECK_EQ (negotiate (&good, &s, 1, &a), GF_ERR_PROTOCOL);
   /* But a later exchange has no marker.  */
-  c.kex = s.kex = "curve25519-sha256";
+  c.kex = s.kex = kex;
   CHECK_EQ (negotiate (&c, &s, 0, &a), GF_OK);
 
   /* Compression the peer insists on.  */

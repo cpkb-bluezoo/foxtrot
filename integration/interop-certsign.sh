@@ -61,14 +61,13 @@ from=$((now - 3600))
 to=$((now + 3600))
 export TZ=UTC
 
-keys="ed25519 ecdsa rsa"
+keys=$keytypes
 for t in $keys; do
-  b=; [ $t = rsa ] && b="-b 2048"
-  $SSH_KEYGEN -q -t $t $b -N '' -f "$dir/ca_$t" || exit 99
-  $SSH_KEYGEN -q -t $t $b -N '' -f "$dir/uk_$t" || exit 99
-  $SSH_KEYGEN -q -t $t $b -N '' -f "$dir/hk_$t" || exit 99
+  $SSH_KEYGEN -q $(keyopts $t) -N '' -f "$dir/ca_$t" || exit 99
+  $SSH_KEYGEN -q $(keyopts $t) -N '' -f "$dir/uk_$t" || exit 99
+  $SSH_KEYGEN -q $(keyopts $t) -N '' -f "$dir/hk_$t" || exit 99
 done
-no_penalties=$(sshd_no_penalties "$dir/hk_ed25519")
+no_penalties=$(sshd_no_penalties "$dir/hk_${main}")
 
 sign ()		# ARGS...    (foxtrot's signer)
 {
@@ -79,7 +78,7 @@ sign ()		# ARGS...    (foxtrot's signer)
 # What ssh-keygen -L reads
 # ---------------------------------------------------------------------
 
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ecdsa.pub" --out "$dir/all.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_ecdsa.pub" --out "$dir/all.pub" \
   --id 'full id' --principals alice,bob --serial 123456789012 \
   --from 1577836800 --to 4102444799 --allow all \
   --force-command '/bin/echo hi' --source-address 192.0.2.0/24,2001:db8::/32
@@ -90,7 +89,7 @@ for want in 'ecdsa-sha2-nistp256-cert-v01@openssh.com user certificate' \
   'alice' 'bob' 'force-command /bin/echo hi' \
   'source-address 192.0.2.0/24,2001:db8::/32' 'permit-pty' \
   'permit-port-forwarding' 'permit-agent-forwarding' 'permit-X11-forwarding' \
-  'permit-user-rc' '(using ssh-ed25519)'; do
+  'permit-user-rc' "(using $mainalg)"; do
   grep -qF -- "$want" "$dir/L.out" || { fail "ssh-keygen -L: no \"$want\""; cat "$dir/L.out"; }
 done
 sign --ca "$dir/ca_rsa" --key "$dir/hk_rsa.pub" --out "$dir/host.pub" --host \
@@ -102,7 +101,7 @@ grep -q '\*\.example\.org' "$dir/L.out" || fail "ssh-keygen -L: host principals"
 sign --ca "$dir/ca_rsa" --key "$dir/hk_rsa.pub" --out "$dir/host256.pub" --host \
   --id host --principals example.com --alg rsa-sha2-256
 $SSH_KEYGEN -L -f "$dir/host256.pub" 2>&1 | grep -q '(using rsa-sha2-256)' || fail "ssh-keygen -L: SHA-256 was not used when asked"
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/none.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/none.pub" \
   --id none --principals alice
 $SSH_KEYGEN -L -f "$dir/none.pub" > "$dir/L.out" 2>&1
 grep -q 'Critical Options: (none)' "$dir/L.out" || fail "ssh-keygen -L: options on a certificate with none"
@@ -115,7 +114,7 @@ grep -q 'Extensions: (none)' "$dir/L.out" || fail "ssh-keygen -L: extensions on 
 cat "$dir"/ca_*.pub > "$dir/trusted_cas"
 port=$((20000 + $$ % 20000 + 7))
 # The host key's certificate, signed by foxtrot (each kind of CA in turn).
-sign --ca "$dir/ca_ed25519" --key "$dir/hk_ed25519.pub" --out "$dir/hk_ed25519-cert.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/hk_${main}.pub" --out "$dir/hk_${main}-cert.pub" \
   --host --id host-ed --principals 127.0.0.1,localhost --from "$from" --to "$to"
 sign --ca "$dir/ca_ecdsa" --key "$dir/hk_ecdsa.pub" --out "$dir/hk_ecdsa-cert.pub" \
   --host --id host-ec --principals 127.0.0.1,localhost --from "$from" --to "$to"
@@ -124,10 +123,10 @@ sign --ca "$dir/ca_rsa" --key "$dir/hk_rsa.pub" --out "$dir/hk_rsa-cert.pub" \
 cat > "$dir/sshd_config" <<EOT
 Port $port
 ListenAddress 127.0.0.1
-HostKey $dir/hk_ed25519
+HostKey $dir/hk_${main}
 HostKey $dir/hk_ecdsa
 HostKey $dir/hk_rsa
-HostCertificate $dir/hk_ed25519-cert.pub
+HostCertificate $dir/hk_${main}-cert.pub
 HostCertificate $dir/hk_ecdsa-cert.pub
 HostCertificate $dir/hk_rsa-cert.pub
 PidFile $dir/sshd.pid
@@ -189,28 +188,28 @@ done
 # What must not work.
 refuse ()	# NAME CERT
 {
-  if run_ssh uk_ed25519 "$2" -- true; then
+  if run_ssh uk_${main} "$2" -- true; then
     fail "sshd accepted $1"
   fi
 }
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/expired.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/expired.pub" \
   --id expired --principals "$user" --from $((now - 7200)) --to $((now - 3600))
 refuse "an expired certificate" expired.pub
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/early.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/early.pub" \
   --id early --principals "$user" --from $((now + 3600)) --to $((now + 7200))
 refuse "a certificate not yet valid" early.pub
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/other.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/other.pub" \
   --id other --principals somebody-else --from "$from" --to "$to"
 refuse "a certificate for another principal" other.pub
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/elsewhere.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/elsewhere.pub" \
   --id elsewhere --principals "$user" --from "$from" --to "$to" --source-address 192.0.2.0/24
 refuse "a certificate for another source address" elsewhere.pub
-$SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/ca_other" || exit 99
-sign --ca "$dir/ca_other" --key "$dir/uk_ed25519.pub" --out "$dir/untrusted.pub" \
+$SSH_KEYGEN -q $(keyopts $main) -N '' -f "$dir/ca_other" || exit 99
+sign --ca "$dir/ca_other" --key "$dir/uk_${main}.pub" --out "$dir/untrusted.pub" \
   --id untrusted --principals "$user" --from "$from" --to "$to"
 refuse "a certificate from a CA it does not trust" untrusted.pub
 # One that is not ours any more: a bit flipped in the signed part.
-python3 - "$dir/u_ed25519_ed25519.pub" "$dir/flipped.pub" <<'PY' 2>/dev/null || true
+python3 - "$dir/u_${main}_${main}.pub" "$dir/flipped.pub" <<'PY' 2>/dev/null || true
 import base64, sys
 t, k, *rest = open(sys.argv[1]).read().split()
 b = bytearray(base64.b64decode(k))
@@ -220,21 +219,21 @@ PY
 [ -f "$dir/flipped.pub" ] && refuse "a certificate with a bit changed" flipped.pub
 
 # Forced command and source address, honoured by sshd.
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/forced.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/forced.pub" \
   --id forced --principals "$user" --from "$from" --to "$to" \
   --force-command 'echo forced' --source-address 127.0.0.0/8
-run_ssh uk_ed25519 forced.pub -- echo asked || fail "ssh with a forced command certificate"
+run_ssh uk_${main} forced.pub -- echo asked || fail "ssh with a forced command certificate"
 grep -q '^forced' "$dir/ssh.out" || fail "sshd did not run the forced command"
 grep -q '^asked' "$dir/ssh.out" && fail "sshd ran the command the client asked for"
 
 # Permissions: a pty only if the certificate says so.
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/nopty.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/nopty.pub" \
   --id nopty --principals "$user" --from "$from" --to "$to"
-run_ssh uk_ed25519 nopty.pub -tt -- true
+run_ssh uk_${main} nopty.pub -tt -- true
 grep -q 'PTY allocation request failed' "$dir/ssh.err" || fail "sshd gave a pty to a certificate that permits none"
-sign --ca "$dir/ca_ed25519" --key "$dir/uk_ed25519.pub" --out "$dir/pty.pub" \
+sign --ca "$dir/ca_${main}" --key "$dir/uk_${main}.pub" --out "$dir/pty.pub" \
   --id pty --principals "$user" --from "$from" --to "$to" --allow pty
-run_ssh uk_ed25519 pty.pub -tt -- true
+run_ssh uk_${main} pty.pub -tt -- true
 grep -q 'PTY allocation request failed' "$dir/ssh.err" && fail "sshd refused a pty to a certificate that permits one"
 
 # ---------------------------------------------------------------------
@@ -242,17 +241,17 @@ grep -q 'PTY allocation request failed' "$dir/ssh.err" && fail "sshd refused a p
 # algorithm in turn) and refuses them from CAs it does not know.
 # ---------------------------------------------------------------------
 
-for h in ssh-ed25519-cert-v01@openssh.com ecdsa-sha2-nistp256-cert-v01@openssh.com \
+for h in $mainalg-cert-v01@openssh.com ecdsa-sha2-nistp256-cert-v01@openssh.com \
          rsa-sha2-512-cert-v01@openssh.com; do
-  run_ssh uk_ed25519 u_ed25519_ed25519.pub -o HostKeyAlgorithms=$h -- echo host-ok \
+  run_ssh uk_${main} u_${main}_${main}.pub -o HostKeyAlgorithms=$h -- echo host-ok \
     || { fail "ssh with the host certificate $h"; cat "$dir/ssh.err"; }
   grep -q host-ok "$dir/ssh.out" || fail "ssh $h: no output"
 done
 echo "@cert-authority * $(cut -d' ' -f1,2 "$dir/ca_other.pub")" > "$dir/known_hosts"
-run_ssh uk_ed25519 u_ed25519_ed25519.pub -o HostKeyAlgorithms=ssh-ed25519-cert-v01@openssh.com -- true \
+run_ssh uk_${main} u_${main}_${main}.pub -o HostKeyAlgorithms=$mainalg-cert-v01@openssh.com -- true \
   && fail "ssh trusted a host certificate from a CA it does not know"
-echo "@cert-authority www.example.org $(cut -d' ' -f1,2 "$dir/ca_ed25519.pub")" > "$dir/known_hosts"
-run_ssh uk_ed25519 u_ed25519_ed25519.pub -o HostKeyAlgorithms=ssh-ed25519-cert-v01@openssh.com -- true \
+echo "@cert-authority www.example.org $(cut -d' ' -f1,2 "$dir/ca_${main}.pub")" > "$dir/known_hosts"
+run_ssh uk_${main} u_${main}_${main}.pub -o HostKeyAlgorithms=$mainalg-cert-v01@openssh.com -- true \
   && fail "ssh trusted a host certificate for another name"
 
 if [ $fails -ne 0 ]; then

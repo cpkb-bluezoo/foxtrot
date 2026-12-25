@@ -53,11 +53,31 @@ gf_ct_equal (const void *a, const void *b, size_t n)
 int
 gf_crypto_start (enum gf_crypto_profile profile)
 {
-  if (profile != GF_CRYPTO_DEFAULT)
+  if (profile != GF_CRYPTO_DEFAULT && profile != GF_CRYPTO_FIPS)
     return GF_ERR_INVAL;
   gfi_i18n_init ();
-  return gfb_start ();
+  /* The certificate checks are the X.509 library's, and a profile that made
+     them outside FIPS would only look like one.  */
+  if (profile == GF_CRYPTO_FIPS && !gfb_x509_fips ())
+    return GF_ERR_UNSUPPORTED;
+  return gfb_start (profile == GF_CRYPTO_FIPS);
 }
+
+enum gf_crypto_profile
+gf_crypto_active_profile (void)
+{
+  if (gfb_ready () != GF_OK)
+    return GF_CRYPTO_NONE;
+  return gfb_fips () ? GF_CRYPTO_FIPS : GF_CRYPTO_DEFAULT;
+}
+
+#ifndef HAVE_X509
+int
+gfb_x509_fips (void)
+{
+  return 1;
+}
+#endif
 
 int
 gf_random (void *buf, size_t len)

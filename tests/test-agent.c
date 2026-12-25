@@ -36,6 +36,7 @@
 #include <foxtrot/agent.h>
 
 #include "tst-util.h"
+#include "tst-resign.h"
 #include "vectors-agent.h"
 
 #define NIDS (sizeof vec_agent_ids / sizeof vec_agent_ids[0])
@@ -69,11 +70,25 @@ unhex_parts (const char *const *parts, size_t *n)
   return b;
 }
 
+/* The key blob HEX, of *N bytes, as this profile takes it: in FIPS a recorded
+   certificate is signed again, over the same certified key, so that the
+   agent's signatures with it still verify.  */
+static uint8_t *
+key_blob (const char *hex, size_t *n)
+{
+  size_t cap = strlen (hex) / 2 + 512;
+  uint8_t *b = malloc (cap);
+
+  CHECK (b != NULL);
+  *n = tst_cert_blob (hex, b, cap);
+  return b;
+}
+
 static gf_key *
 key_of (const char *hex)
 {
   size_t n;
-  uint8_t *b = unhex (hex, &n);
+  uint8_t *b = key_blob (hex, &n);
   gf_key *k = NULL;
 
   CHECK_EQ (gf_key_from_blob (&k, b, n), GF_OK);
@@ -142,14 +157,16 @@ test_identities_real (void)
   for (i = 0; i < NIDS; i++)
     {
       size_t bn;
-      uint8_t *b;
+      uint8_t *b = unhex (vec_agent_ids[i].blob, &bn);
 
-      if (!vec_agent_ids[i].accepted)
+      /* In FIPS a certificate from an Ed25519 CA is skipped too.  */
+      if (!vec_agent_ids[i].accepted
+          || (tst_fips () && tst_ed25519_ca_at (b, bn) < bn))
         {
           expect_skipped++;
+          free (b);
           continue;
         }
-      b = unhex (vec_agent_ids[i].blob, &bn);
       CHECK (j < l->n);
       if (j < l->n)
         {
@@ -163,8 +180,8 @@ test_identities_real (void)
     }
   CHECK_EQ (l->n, j);
   CHECK_EQ (skipped, expect_skipped);
-  CHECK_EQ (expect_skipped, 3);
-  CHECK_EQ (NIDS - expect_skipped, 6);
+  CHECK_EQ (expect_skipped, tst_fips () ? 5 : 3);
+  CHECK_EQ (NIDS - expect_skipped, tst_fips () ? 4 : 6);
 
   /* SKIPPED is optional.  */
   l->n = 0;
@@ -178,6 +195,52 @@ test_identities_real (void)
             GF_ERR_HANDLER);
   CHECK_EQ (l->n, 2);
   free (p);
+  free (l);
+}
+
+static void put_string (uint8_t *m, size_t *n, const void *data, size_t len);
+
+/* FIPS: a certificate identity whose CA it can check is still listed.  */
+static void
+test_identities_fips_certs (void)
+{
+  uint8_t *m = malloc (8192);
+  struct idlist *l = calloc (1, sizeof *l);
+  uint8_t *blobs[2] = { NULL, NULL };
+  size_t lens[2], i, n = 0, ncerts = 0, skipped = 99;
+
+  CHECK (m != NULL && l != NULL);
+  for (i = 0; i < NIDS; i++)
+    {
+      size_t bn;
+      uint8_t *b = unhex (vec_agent_ids[i].blob, &bn);
+
+      if (ncerts < 2 && vec_agent_ids[i].accepted
+          && tst_ed25519_ca_at (b, bn) < bn)
+        {
+          blobs[ncerts] = key_blob (vec_agent_ids[i].blob, &lens[ncerts]);
+          ncerts++;
+        }
+      free (b);
+    }
+  CHECK_EQ (ncerts, 2);
+  m[n++] = GF_AGENT_IDENTITIES_ANSWER;
+  memcpy (m + n, "\0\0\0\2", 4);
+  n += 4;
+  for (i = 0; i < ncerts; i++)
+    {
+      put_string (m, &n, blobs[i], lens[i]);
+      put_string (m, &n, "cert", 4);
+    }
+  CHECK_EQ (gf_agent_identities (m, n, on_identity, l, &skipped), GF_OK);
+  CHECK_EQ (skipped, 0);
+  CHECK_EQ (l->n, 2);
+  for (i = 0; i < ncerts && i < l->n; i++)
+    CHECK (l->bloblen[i] == lens[i]
+           && memcmp (l->blob[i], blobs[i], lens[i]) == 0);
+  free (blobs[0]);
+  free (blobs[1]);
+  free (m);
   free (l);
 }
 
@@ -370,6 +433,40 @@ test_sign_real (void)
       enum gf_sigalg alg = gf_sigalg_from_name (v->alg, strlen (v->alg));
       gf_slice sig;
 
+      if (tst_fips () && strncmp (v->name, "ed25519", 7) == 0)
+        {
+          /* FIPS has no Ed25519: no such algorithm, and the agent's
+             signature is not checked.  */
+          CHECK_EQ (alg, 0);
+          CHECK_EQ (gf_agent_sign_response (resp, rn, &sig), GF_OK);
+          CHECK_EQ (gf_key_verify (k, strcmp (v->name, "ed25519") == 0
+                                   ? GF_SIG_ED25519 : GF_SIG_ED25519_CERT,
+                                   msg, msglen, sig.data, sig.len),
+                    GF_ERR_UNSUPPORTED);
+          free (blob);
+          free (want);
+          free (resp);
+          gf_key_free (k);
+          continue;
+        }
+      if (tst_fips () && k != NULL && tst_ed25519_ca_at (blob, bn) < bn)
+        {
+          /* The certificate is signed again: the request is the recorded
+             one with that blob in place of the recorded one.  */
+          size_t newn, at = 0;
+          const uint8_t *newblob = gf_key_blob (k, &newn);
+          uint8_t *newwant = malloc (qn - bn + newn);
+
+          CHECK (newwant != NULL);
+          CHECK (qn > 5 + bn && memcmp (want + 5, blob, bn) == 0);
+          newwant[at++] = want[0];
+          put_string (newwant, &at, newblob, newn);
+          memcpy (newwant + at, want + 5 + bn, qn - 5 - bn);
+          qn = qn - bn + newn;
+          free (want);
+          want = newwant;
+        }
+
       if (k == NULL || alg == 0)
         {
           fprintf (stderr, "%s: no key or algorithm\n", v->name);
@@ -552,7 +649,9 @@ test_sign_flags (void)
         continue;
       rc = gf_agent_sign_request (k, t[i].alg, data, sizeof data, out,
                                   sizeof out, &len);
-      if (t[i].flags < 0)
+      /* FIPS has no Ed25519, and no request names it.  */
+      if (t[i].flags < 0
+          || (tst_fips () && gf_sigalg_base (t[i].alg) == GF_SIG_ED25519))
         CHECK_EQ (rc, GF_ERR_UNSUPPORTED);
       else
         {
@@ -564,23 +663,49 @@ test_sign_flags (void)
     }
 }
 
-/* A security key is named in a request like any other, with no flags.  */
+/* A security key is named in a request like any other, with no flags.  In
+   FIPS an ECDSA one, made from the recorded P-256 key.  */
 static void
 test_sign_sk (void)
 {
-  gf_key *k = key_of (vec_agent_sk_blob);
+  uint8_t fips_sk[256];
   uint8_t out[512];
   size_t len = 0, bn;
-  uint8_t *blob = unhex (vec_agent_sk_blob, &bn);
+  uint8_t *blob;
+  gf_key *k = NULL;
 
+  if (tst_fips ())
+    {
+      /* The type name of the recorded key is 4 + 19 bytes; the curve and the
+         point follow.  */
+      uint8_t *p256 = unhex (vec_agent_signs[1].blob, &bn);
+      gf_writer w;
+
+      CHECK (bn > 23);
+      gf_writer_init (&w, fips_sk, sizeof fips_sk);
+      gf_wr_cstring (&w, "sk-ecdsa-sha2-nistp256@openssh.com");
+      gf_wr_bytes (&w, p256 + 23, bn - 23);
+      gf_wr_cstring (&w, "ssh:");
+      CHECK_EQ (gf_wr_status (&w), GF_OK);
+      free (p256);
+      bn = w.len;
+      blob = malloc (bn);
+      CHECK (blob != NULL);
+      memcpy (blob, fips_sk, bn);
+    }
+  else
+    blob = unhex (vec_agent_sk_blob, &bn);
+  CHECK_EQ (gf_key_from_blob (&k, blob, bn), GF_OK);
   CHECK (k != NULL);
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_SK_ED25519, (const uint8_t *) "x",
+  CHECK_EQ (gf_agent_sign_request (k, tst_fips () ? GF_SIG_SK_ECDSA_NISTP256
+                                   : GF_SIG_SK_ED25519, (const uint8_t *) "x",
                                    1, out, sizeof out, &len), GF_OK);
   CHECK_EQ (len, 4 + 1 + 4 + bn + 4 + 1 + 4);
   CHECK (memcmp (out + 9, blob, bn) == 0);
   CHECK_EQ (out[len - 1], 0);
-  /* A plain Ed25519 algorithm is not the security key's.  */
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, (const uint8_t *) "x", 1,
+  /* The plain algorithm is not the security key's.  */
+  CHECK_EQ (gf_agent_sign_request (k, tst_fips () ? GF_SIG_ECDSA_NISTP256
+                                   : GF_SIG_ED25519, (const uint8_t *) "x", 1,
                                    out, sizeof out, &len), GF_ERR_UNSUPPORTED);
   free (blob);
   gf_key_free (k);
@@ -589,9 +714,12 @@ test_sign_sk (void)
 static void
 test_sign_limits (void)
 {
-  gf_key *k = key_of (vec_agent_signs[0].blob);
+  /* Any key will do: the first, Ed25519, or in FIPS the second, P-256.  */
+  size_t which = tst_fips () ? 1 : 0;
+  enum gf_sigalg alg = tst_fips () ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519;
+  gf_key *k = key_of (vec_agent_signs[which].blob);
   size_t bn, len, fixed, i;
-  uint8_t *blob = unhex (vec_agent_signs[0].blob, &bn);
+  uint8_t *blob = unhex (vec_agent_signs[which].blob, &bn);
   uint8_t *data = calloc (GF_AGENT_MAX_FRAME + 2, 1);
   uint8_t *out = malloc (GF_AGENT_MAX_FRAME + 64);
   uint8_t small[16], tiny[GF_AGENT_SIGN_OVERHEAD + 128];
@@ -600,34 +728,34 @@ test_sign_limits (void)
   CHECK (data != NULL && out != NULL && k != NULL);
   /* The frame of exactly the limit, and one byte more.  */
   fixed = 1 + 4 + bn + 4 + 4;
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, data,
+  CHECK_EQ (gf_agent_sign_request (k, alg, data,
                                    GF_AGENT_MAX_FRAME - fixed, out,
                                    GF_AGENT_MAX_FRAME + 64, &len), GF_OK);
   CHECK_EQ (len, GF_AGENT_MAX_FRAME + 4);
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, data,
+  CHECK_EQ (gf_agent_sign_request (k, alg, data,
                                    GF_AGENT_MAX_FRAME - fixed + 1, out,
                                    GF_AGENT_MAX_FRAME + 64, &len),
             GF_ERR_RANGE);
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, data,
+  CHECK_EQ (gf_agent_sign_request (k, alg, data,
                                    GF_AGENT_MAX_FRAME + 1, out,
                                    GF_AGENT_MAX_FRAME + 64, &len),
             GF_ERR_RANGE);
   /* The documented overhead.  */
   need = GF_AGENT_SIGN_OVERHEAD + bn + 3;
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, data, 3, tiny,
+  CHECK_EQ (gf_agent_sign_request (k, alg, data, 3, tiny,
                                    need, &len), GF_OK);
   CHECK_EQ (len, need);
   /* Every smaller buffer is too small.  */
   for (i = 0; i < need; i++)
-    CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, data, 3, tiny, i, &len),
+    CHECK_EQ (gf_agent_sign_request (k, alg, data, 3, tiny, i, &len),
               GF_ERR_BUFSIZE);
   /* Empty data is a string of length 0.  */
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, NULL, 0, tiny, sizeof tiny,
+  CHECK_EQ (gf_agent_sign_request (k, alg, NULL, 0, tiny, sizeof tiny,
                                    &len), GF_OK);
   CHECK_EQ (len, GF_AGENT_SIGN_OVERHEAD + bn);
-  CHECK_EQ (gf_agent_sign_request (k, GF_SIG_ED25519, NULL, 1, tiny,
+  CHECK_EQ (gf_agent_sign_request (k, alg, NULL, 1, tiny,
                                    sizeof tiny, &len), GF_ERR_INVAL);
-  CHECK_EQ (gf_agent_sign_request (NULL, GF_SIG_ED25519, data, 1, small,
+  CHECK_EQ (gf_agent_sign_request (NULL, alg, data, 1, small,
                                    sizeof small, &len), GF_ERR_INVAL);
   free (blob);
   free (data);
@@ -1023,6 +1151,8 @@ main (void)
   test_identities_malformed ();
   test_identities_count ();
   test_identities_skipped ();
+  if (tst_fips ())
+    test_identities_fips_certs ();
   test_sign_real ();
   test_failure_and_unknown ();
   test_sign_response_malformed ();
@@ -1037,5 +1167,6 @@ main (void)
   test_reader_max_frame ();
   test_reader_handler_stop ();
   test_roundtrip ();
+  tst_fips_ca_free ();
   TST_DONE ();
 }

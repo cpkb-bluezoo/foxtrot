@@ -104,6 +104,12 @@ sign_and_verify (const gf_key *priv, const gf_key *pub)
   size_t n, na;
   const enum gf_sigalg *a = gf_key_sigalgs (priv, &na);
 
+  /* The FIPS profile holds an Ed25519 key and signs nothing with it: what
+     must be true there is that it says so.  */
+  if (tst_fips () && gf_key_type (priv) == GF_KEY_ED25519)
+    return na == 0
+      && gf_key_sign (priv, GF_SIG_ED25519, m, sizeof m, sig, sizeof sig, &n)
+      == GF_ERR_UNSUPPORTED;
   return gf_key_sign (priv, a[0], m, sizeof m, sig, sizeof sig, &n) == GF_OK
     && gf_key_verify (pub, a[0], m, sizeof m, sig, n) == GF_OK;
 }

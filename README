@@ -143,10 +143,13 @@ To use AWS-LC in place of libgcrypt, mainline or its FIPS 4.x branch:
 PKG_CONFIG_PATH has to name AWS-LC's libcrypto.pc, which has the same name
 as OpenSSL's.  AWS-LC has no sntrup761, so sntrup761x25519-sha512 is not
 offered, and no Argon2, so encrypted PuTTY .ppk files are not read.  Its
-ECDSA signatures are not deterministic.  Building against the FIPS branch
-does not by itself make an application FIPS compliant: foxtrot has no FIPS
-profile and uses what its policy lists, approved or not.  The tests that
-check foxtrot against libgcrypt are built if it is installed.
+ECDSA signatures are not deterministic.  The tests that check foxtrot
+against libgcrypt are built if it is installed.
+
+gf_crypto_start (GF_CRYPTO_FIPS) asks for the FIPS profile, which leaves out
+X25519, Ed25519 and ChaCha20-Poly1305; a crypto library already in FIPS mode,
+as a FIPS build of AWS-LC is, runs it whatever is asked.  It is not a claim
+of compliance.  See the manual, "Crypto libraries".
 
 --with-x509=gnutls, =awslc or =no chooses the library for X.509 keys; the
 default is AWS-LC when it is the crypto library, and otherwise GnuTLS if it

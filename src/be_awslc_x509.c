@@ -121,6 +121,13 @@ put_bn (const BIGNUM *bn, uint8_t *buf, size_t cap, size_t *len)
   return GF_OK;
 }
 
+/* FIPS mode is AWS-LC's own, which is a property of the build.  */
+int
+gfb_x509_fips (void)
+{
+  return FIPS_mode () != 0;
+}
+
 int
 gfb_cert_public (const gfb_cert *c, enum gf_keytype *type,
                  struct gfb_parts *parts, uint8_t *buf, size_t cap)

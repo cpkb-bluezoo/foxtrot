@@ -95,7 +95,7 @@ gf_packet_set_keys (gf_packet *p, enum gf_dir dir, enum gf_cipher cipher,
   GFI_NEED_CRYPTO ();
   if (p == NULL || (dir != GF_DIR_READ && dir != GF_DIR_WRITE))
     return GF_ERR_INVAL;
-  if (gf_cipher_key_len (cipher) == 0)
+  if (gf_cipher_key_len (cipher) == 0 || !gfi_cipher_allowed (cipher))
     return GF_ERR_UNSUPPORTED;
   if (keylen != gf_cipher_key_len (cipher)
       || ivlen != gf_cipher_iv_len (cipher) || key == NULL

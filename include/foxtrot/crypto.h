@@ -46,11 +46,18 @@
 extern "C" {
 #endif
 
-/* The set of algorithms the library runs: at present only the default,
-   which is everything its policy lists.  */
+/* The set of algorithms the library runs.  The default is everything its
+   policy lists.  FIPS is what a FIPS module may be asked for: it puts
+   libgcrypt into its FIPS mode, leaves out ChaCha20-Poly1305, X25519 (alone
+   or in a hybrid) and Ed25519, and, with an X.509 library, needs that one in
+   FIPS mode too.  A crypto library that is in FIPS mode, however it came to
+   be (a system setting, the application, a FIPS build of AWS-LC), always
+   runs the FIPS profile whichever is asked for.  */
 enum gf_crypto_profile
 {
-  GF_CRYPTO_DEFAULT = 1
+  GF_CRYPTO_NONE = 0,		/* Not running (gf_crypto_active_profile).  */
+  GF_CRYPTO_DEFAULT,
+  GF_CRYPTO_FIPS
 };
 
 /* Start the crypto library under PROFILE, or find it started.  This is the
@@ -68,9 +75,15 @@ enum gf_crypto_profile
    catalogues are.  An application that does not make it, and wants
    translated messages, binds the "foxtrot" domain itself.
 
-   GF_ERR_INVAL for an unknown PROFILE, GF_ERR_CRYPTO if libgcrypt is too
-   old.  */
+   GF_ERR_INVAL for a PROFILE that is not DEFAULT or FIPS, GF_ERR_CRYPTO if
+   libgcrypt is too old, and GF_ERR_UNSUPPORTED if FIPS was asked for and
+   cannot be had: the library is already running in another mode (which
+   cannot be changed), or has no FIPS mode, or the X.509 library is not in
+   FIPS mode.  */
 int gf_crypto_start (enum gf_crypto_profile profile);
+
+/* The profile the library runs, GF_CRYPTO_NONE if it is not started.  */
+enum gf_crypto_profile gf_crypto_active_profile (void);
 
 /* Fill BUF with LEN cryptographically strong random bytes.  */
 int gf_random (void *buf, size_t len);

@@ -12,7 +12,9 @@ foxtrot NEWS - history of user-visible changes.
 
 ** The library has no writable static data.
 
-** AWS-LC, mainline or its FIPS 4.x branch, can be the crypto library in place of libgcrypt: configure --with-crypto=awslc.  Built that way there is no sntrup761x25519-sha512 and encrypted PuTTY .ppk files are not read, ECDSA signatures are not deterministic, and an RSA key size is rounded up to a multiple of 128 bits.  This is not a FIPS profile.
+** AWS-LC, mainline or its FIPS 4.x branch, can be the crypto library in place of libgcrypt: configure --with-crypto=awslc.  Built that way there is no sntrup761x25519-sha512 and encrypted PuTTY .ppk files are not read, ECDSA signatures are not deterministic, and an RSA key size is rounded up to a multiple of 128 bits.
+
+** There is a FIPS profile: gf_crypto_start (GF_CRYPTO_FIPS).  It leaves out curve25519-sha256, mlkem768x25519-sha256, sntrup761x25519-sha512, Ed25519 and ChaCha20-Poly1305.  A crypto library in FIPS mode, a FIPS build of AWS-LC among them, always runs it.  Before this, a libgcrypt in FIPS mode could not complete a handshake.
 
 ** AWS-LC can do the X.509 keys too, so that GnuTLS is not needed: configure --with-x509=awslc, which is the default with --with-crypto=awslc.  See the manual for where its verdicts differ from GnuTLS's.
 

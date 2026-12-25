@@ -93,6 +93,11 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
   mode = data[0] % 8;
   chunk = 1 + data[1] % 200;
   c = ciphers[mode % 4];
+  /* The FIPS profile has no ChaCha20-Poly1305: another cipher takes its
+     inputs.  */
+  if (c == GF_CIPHER_CHACHA20_POLY1305
+      && gf_crypto_active_profile () == GF_CRYPTO_FIPS)
+    c = GF_CIPHER_AES256_GCM;
   data += 2;
   size -= 2;
   memset (&sink, 0, sizeof sink);

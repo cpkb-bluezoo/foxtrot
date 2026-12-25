@@ -114,6 +114,14 @@ main (int argc, char **argv)
   enum gf_sigalg alg = 0;
   FILE *f;
 
+  /* For the test scripts: which algorithms the library has to offer.  */
+  if (argc == 2 && strcmp (argv[1], "--profile") == 0)
+    {
+      if (gf_crypto_start (GF_CRYPTO_DEFAULT) != GF_OK)
+        return 1;
+      puts (gf_crypto_active_profile () == GF_CRYPTO_FIPS ? "fips" : "default");
+      return 0;
+    }
   memset (&sp, 0, sizeof sp);
   sp.type = GF_CERT_USER;
   sp.serial = 1;

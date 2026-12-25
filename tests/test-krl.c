@@ -35,6 +35,7 @@
 #include <foxtrot/krl.h>
 
 #include "tst-util.h"
+#include "tst-resign.h"
 #include "vectors-krl.h"
 
 static uint8_t *
@@ -74,19 +75,216 @@ load_hex (const char *hex, gf_krl *into)
   return k;
 }
 
+/* The CAs of the vectors are Ed25519 ones, whose signatures the FIPS profile
+   cannot check.  There, three ECDSA CAs stand in for them, in the main list
+   and in the certificates, which are signed again: what is revoked, and why,
+   stays what ssh-keygen -Q said.  */
+#define ED_CA 51			/* An Ed25519 key blob.  */
+#define NCA 3
+
+struct stand_in
+{
+  uint8_t old[ED_CA];
+  gf_key *ca;
+};
+
+static struct stand_in stand_ins[NCA];
+
+/* The stand-in for the CA key blob B of N bytes, or NULL.  */
+static const struct stand_in *
+stand_in_for (const uint8_t *b, size_t n)
+{
+  size_t i;
+
+  for (i = 0; i < NCA; i++)
+    if (n == ED_CA && memcmp (stand_ins[i].old, b, n) == 0)
+      return &stand_ins[i];
+  return NULL;
+}
+
+/* A string of a list: the stand-in's blob where it is a CA's.  */
+static void
+put_blob (gf_writer *w, gf_slice b)
+{
+  const struct stand_in *s = stand_in_for (b.data, b.len);
+  const uint8_t *nb = b.data;
+  size_t n = b.len;
+
+  if (s != NULL)
+    nb = gf_key_blob (s->ca, &n);
+  gf_wr_string (w, nb, n);
+}
+
+static const struct vec_krl_query *
+query_of (const char *name)
+{
+  size_t i;
+
+  for (i = 0; i < sizeof vec_krl_queries / sizeof vec_krl_queries[0]; i++)
+    if (strcmp (vec_krl_queries[i].name, name) == 0)
+      return &vec_krl_queries[i];
+  return NULL;
+}
+
+static void
+stand_ins_new (void)
+{
+  /* Two CAs as keys, and the one only ever seen in its certificates.  */
+  static const char *const where[NCA] = { "ca1", "ca3", "ca2-serial-0" };
+  size_t i;
+
+  for (i = 0; i < NCA; i++)
+    {
+      const struct vec_krl_query *q = query_of (where[i]);
+      size_t n;
+      uint8_t *b;
+
+      CHECK (q != NULL);
+      if (q == NULL)
+        continue;
+      b = unhex (q->blob, &n);
+      /* The first two queries are the CA's own blob.  */
+      memcpy (stand_ins[i].old,
+              b + (i < 2 ? n - ED_CA : tst_ed25519_ca_at (b, n) + 4), ED_CA);
+      free (b);
+      CHECK_EQ (gf_key_generate (&stand_ins[i].ca, GF_KEY_ECDSA_P256, 0),
+                GF_OK);
+    }
+}
+
+static void
+stand_ins_free (void)
+{
+  size_t i;
+
+  for (i = 0; i < NCA; i++)
+    gf_key_free (stand_ins[i].ca);
+}
+
+/* The key or certificate of query Q.  */
+static gf_key *
+query_key (const struct vec_krl_query *q)
+{
+  uint8_t out[2048], *b;
+  const uint8_t *cb;
+  const struct stand_in *s;
+  size_t n, cbl, at;
+  gf_reader r;
+  gf_slice type;
+  gf_key *k = NULL;
+
+  if (!tst_fips ())
+    return key_of (q->blob);
+  b = unhex (q->blob, &n);
+  gf_reader_init (&r, b, n);
+  CHECK_EQ (gf_rd_string (&r, &type), GF_OK);
+  /* Only the names of certificate types have an '@' here.  */
+  if (memchr (type.data, '@', type.len) == NULL)
+    {
+      /* A key, which for a CA is its stand-in.  */
+      s = stand_in_for (b, n);
+      if (s == NULL)
+        k = key_of (q->blob);
+      else
+        {
+          cb = gf_key_blob (s->ca, &cbl);
+          CHECK_EQ (gf_key_from_blob (&k, cb, cbl), GF_OK);
+        }
+      free (b);
+      return k;
+    }
+  at = tst_ed25519_ca_at (b, n);
+  s = at < n ? stand_in_for (b + at + 4, ED_CA) : NULL;
+  CHECK (s != NULL && n <= sizeof out);
+  if (s != NULL && n <= sizeof out)
+    {
+      memcpy (out, b, n);
+      n = tst_resign (out, n, sizeof out, s->ca);
+      CHECK_EQ (gf_key_from_blob (&k, out, n), GF_OK);
+    }
+  free (b);
+  return k;
+}
+
+/* The main list, naming the stand-ins.  */
+static gf_krl *
+stand_in_list (void)
+{
+  static uint8_t out[4096], data[4096];
+  size_t n;
+  uint8_t *b = unhex (vec_krl_main, &n);
+  gf_reader r;
+  gf_writer w;
+  gf_slice head, s1, s2;
+  gf_krl *k = NULL;
+
+  gf_reader_init (&r, b, n);
+  gf_writer_init (&w, out, sizeof out);
+  /* Magic, format, three 64-bit fields, two strings.  */
+  CHECK_EQ (gf_rd_bytes (&r, 8 + 4 + 3 * 8, &head), GF_OK);
+  gf_wr_bytes (&w, head.data, head.len);
+  CHECK_EQ (gf_rd_string (&r, &s1), GF_OK);
+  CHECK_EQ (gf_rd_string (&r, &s2), GF_OK);
+  gf_wr_string (&w, s1.data, s1.len);
+  gf_wr_string (&w, s2.data, s2.len);
+  while (gf_rd_remaining (&r) > 0)
+    {
+      uint8_t type;
+      gf_slice sect, blob, rest;
+      gf_reader sr;
+      gf_writer sw;
+
+      if (gf_rd_u8 (&r, &type) != GF_OK || gf_rd_string (&r, &sect) != GF_OK)
+        break;
+      gf_reader_init (&sr, sect.data, sect.len);
+      gf_writer_init (&sw, data, sizeof data);
+      if (type == 1)		/* Certificates: the CA, then the rest.  */
+        {
+          CHECK_EQ (gf_rd_string (&sr, &blob), GF_OK);
+          put_blob (&sw, blob);
+          CHECK_EQ (gf_rd_bytes (&sr, gf_rd_remaining (&sr), &rest), GF_OK);
+          gf_wr_bytes (&sw, rest.data, rest.len);
+        }
+      else if (type == 2)	/* Keys, one of which is a CA.  */
+        while (gf_rd_remaining (&sr) > 0 && gf_rd_string (&sr, &blob) == GF_OK)
+          put_blob (&sw, blob);
+      else
+        gf_wr_bytes (&sw, sect.data, sect.len);
+      CHECK_EQ (gf_wr_status (&sw), GF_OK);
+      gf_wr_u8 (&w, type);
+      gf_wr_string (&w, data, sw.len);
+    }
+  CHECK_EQ (gf_wr_status (&w), GF_OK);
+  CHECK_EQ (gf_krl_new (&k), GF_OK);
+  CHECK_EQ (gf_krl_load (k, out, w.len), GF_OK);
+  free (b);
+  return k;
+}
+
 /* Every key and certificate ssh-keygen -Q was asked about.  */
 static void
 test_against_openssh (void)
 {
-  gf_krl *main_ = load_hex (vec_krl_main, NULL), *wild = load_hex (vec_krl_wild, NULL);
-  gf_krl *both = load_hex (vec_krl_main, NULL);
+  gf_krl *main_, *wild = load_hex (vec_krl_wild, NULL);
+  gf_krl *both;
   size_t i, revoked = 0;
 
+  if (tst_fips ())
+    {
+      stand_ins_new ();
+      main_ = stand_in_list ();
+      both = stand_in_list ();
+    }
+  else
+    {
+      main_ = load_hex (vec_krl_main, NULL);
+      both = load_hex (vec_krl_main, NULL);
+    }
   load_hex (vec_krl_wild, both);
   for (i = 0; i < sizeof vec_krl_queries / sizeof vec_krl_queries[0]; i++)
     {
       const struct vec_krl_query *q = &vec_krl_queries[i];
-      gf_key *k = key_of (q->blob);
+      gf_key *k = query_key (q);
       int m = gf_krl_check (main_, k), w = gf_krl_check (wild, k),
         b = gf_krl_check (both, k);
 
@@ -104,6 +302,7 @@ test_against_openssh (void)
   gf_krl_free (main_);
   gf_krl_free (wild);
   gf_krl_free (both);
+  stand_ins_free ();
 }
 
 static void

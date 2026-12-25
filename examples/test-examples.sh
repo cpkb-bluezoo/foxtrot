@@ -43,9 +43,27 @@ fail ()
 }
 
 B=$builddir
-$SSH_KEYGEN -q -t ed25519 -N '' -C 'a key' -f "$dir/user" || exit 99
-$SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/host" || exit 99
-$SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/other" || exit 99
+
+# The FIPS profile of the library has no Ed25519: it loads such a key and will
+# not sign with it, which cert-sign reports as GF_ERR_UNSUPPORTED (-7).  The
+# keys below are ECDSA ones there.  Only that answer counts, so that another
+# failure with Ed25519 is still found by the tests.
+$SSH_KEYGEN -q -t ed25519 -N '' -f "$dir/probe" || exit 99
+"$B/cert-sign" -s "$dir/probe" -I probe -n probe "$dir/probe.pub" \
+  > /dev/null 2> "$dir/probe.err"
+if grep -q 'refused (status -7)' "$dir/probe.err"; then
+  fips=yes
+  kind='ecdsa -b 256'
+  echo "examples: FIPS profile"
+else
+  fips=no
+  kind=ed25519
+fi
+
+# $kind is a key type and its options: split on purpose.
+$SSH_KEYGEN -q -t $kind -N '' -C 'a key' -f "$dir/user" || exit 99
+$SSH_KEYGEN -q -t $kind -N '' -f "$dir/host" || exit 99
+$SSH_KEYGEN -q -t $kind -N '' -f "$dir/other" || exit 99
 $SSH_KEYGEN -q -t ecdsa -b 256 -N '' -f "$dir/ec" || exit 99
 $SSH_KEYGEN -q -t rsa -b 2048 -N '' -f "$dir/rsa" || exit 99
 
@@ -104,6 +122,7 @@ port=$((20000 + $$ % 20000 + 31))
   cat "$dir/user.pub"
   printf 'command="echo forced",no-pty %s\n' "$(cat "$dir/other.pub")"
 } > "$dir/authorized_keys"
+[ $fips = no ] || cat "$dir/probe.pub" >> "$dir/authorized_keys"
 "$B/ssh-serve" -p "$port" "$dir/host" "$dir/authorized_keys" > "$dir/serve.out" 2> "$dir/serve.err" &
 serve_pid=$!
 i=0
@@ -128,6 +147,11 @@ out=$(run other alice@127.0.0.1 "echo asked" 2>&1)
 # A key the file does not have.
 run ec alice@127.0.0.1 "echo no" >/dev/null 2>&1; rc=$?
 [ $rc -eq 255 ] || fail "ssh-run with a key the server does not know: $rc"
+# In the FIPS profile an Ed25519 key logs nobody in, though the file has it.
+if [ $fips = yes ]; then
+  run probe alice@127.0.0.1 "echo no" >/dev/null 2>&1; rc=$?
+  [ $rc -eq 255 ] || fail "ssh-run with an Ed25519 key in the FIPS profile: $rc"
+fi
 # Hosts: not trusted, wrong fingerprint, known_hosts, a changed key.
 "$B/ssh-run" -p "$port" -i "$dir/user" -k "$dir/none" alice@127.0.0.1 "echo no" >/dev/null 2>&1; rc=$?
 [ $rc -eq 255 ] || fail "ssh-run trusted a host nobody vouched for: $rc"

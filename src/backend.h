@@ -50,8 +50,17 @@
 /* ---- Library ---- */
 
 /* Start the library, or find it started.  Only gf_crypto_start calls
-   this.  GF_ERR_CRYPTO if it is too old or cannot start.  */
-int gfb_start (void);
+   this.  With FIPS nonzero it is put into its FIPS mode first, if it is not
+   running yet; GF_ERR_UNSUPPORTED if it is then not in that mode.
+   GF_ERR_CRYPTO if it is too old or cannot start.  */
+int gfb_start (int fips);
+
+/* Whether the library is running in its FIPS mode: 0 if it is not
+   running.  */
+int gfb_fips (void);
+
+/* Whether the X.509 library is in FIPS mode, or there is none.  */
+int gfb_x509_fips (void);
 
 /* GF_OK if the library is running, started by gfb_start or by the
    application, and is new enough; else GF_ERR_NOT_STARTED or

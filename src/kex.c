@@ -188,7 +188,7 @@ gf_kex_client_start (gf_kex_client **out, enum gf_kex kex, uint8_t *init,
 
   if (out == NULL || init == NULL || initlen == NULL)
     return GF_ERR_INVAL;
-  if (m == NULL)
+  if (m == NULL || !gfi_kex_allowed (kex))
     return GF_ERR_UNSUPPORTED;
   if (cap < m->pq_pub + m->ec_pub)
     return GF_ERR_BUFSIZE;
@@ -260,7 +260,7 @@ gf_kex_server_respond (enum gf_kex kex, const uint8_t *init, size_t len,
 
   if (init == NULL || reply == NULL || replylen == NULL || k == NULL)
     return GF_ERR_INVAL;
-  if (m == NULL)
+  if (m == NULL || !gfi_kex_allowed (kex))
     return GF_ERR_UNSUPPORTED;
   if (len != m->pq_pub + m->ec_pub)
     return GF_ERR_ENCODING;

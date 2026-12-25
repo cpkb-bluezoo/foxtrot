@@ -28,14 +28,34 @@
 #include <foxtrot/conn.h>
 
 #include "tst-pair.h"
+#include "tst-resign.h"
 #include "vectors-cert.h"
 #ifdef HAVE_X509
 # include "vectors-x509.h"
 #endif
 
 static gf_key *hostkey;
-static gf_key *ukeys[4];	/* ed25519, p256, p384, rsa: users' keys.  */
+static gf_key *ukeys[4];	/* ANY_TYPE, p256, p384, rsa: users' keys.  */
 static gf_key *stranger;	/* A key nobody authorized.  */
+
+/* What the tests use where any algorithm will do: Ed25519, or in FIPS, which
+   has none, ECDSA over P-256.  */
+#define ANY_TYPE (tst_fips () ? GF_KEY_ECDSA_P256 : GF_KEY_ED25519)
+#define ANY_ALG (tst_fips () ? "ecdsa-sha2-nistp256" : "ssh-ed25519")
+#define ANY_CERT_SIG (tst_fips () ? GF_SIG_ECDSA_NISTP256_CERT		\
+                      : GF_SIG_ED25519_CERT)
+#define ANY_CERT_ALG (tst_fips ()					\
+                      ? "ecdsa-sha2-nistp256-cert-v01@openssh.com"	\
+                      : "ssh-ed25519-cert-v01@openssh.com")
+/* The same for security keys.  */
+#define SK_SIG (tst_fips () ? GF_SIG_SK_ECDSA_NISTP256 : GF_SIG_SK_ED25519)
+#define SK_ALG (tst_fips () ? "sk-ecdsa-sha2-nistp256@openssh.com"	\
+                : "sk-ssh-ed25519@openssh.com")
+#define SK_CERT_SIG (tst_fips () ? GF_SIG_SK_ECDSA_NISTP256_CERT	\
+                     : GF_SIG_SK_ED25519_CERT)
+#define SK_CERT_ALG (tst_fips ()					\
+                     ? "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com"	\
+                     : "sk-ssh-ed25519-cert-v01@openssh.com")
 
 /* Both machines wired to a pair of connections, with a small application
    on each side.  */
@@ -216,6 +236,7 @@ cli_send (void *user, const uint8_t *p, size_t n)
 {
   struct ap *x = user;
   uint8_t copy[GF_MAX_PAYLOAD];
+  int is_signed = 0;
 
   if (p[0] == 50)
     {
@@ -229,9 +250,12 @@ cli_send (void *user, const uint8_t *p, size_t n)
           && (gf_slice_equals (method, "publickey")
               || gf_slice_equals (method, GF_AUTH_HOSTBOUND_METHOD))
           && gf_rd_bool (&r, &has_sig) == GF_OK && has_sig)
-        x->sent_signed++;
+        {
+          x->sent_signed++;
+          is_signed = 1;
+        }
     }
-  if (x->tamper && p[0] == 50 && n > 100 && n < sizeof copy)
+  if (x->tamper && is_signed && n < sizeof copy)
     {
       /* A signed request: damage the last byte of the signature.  */
       memcpy (copy, p, n);
@@ -1075,7 +1099,7 @@ test_refused_keys (void)
     gf_wr_cstring (&w, "ssh-connection");
     gf_wr_cstring (&w, "publickey");
     gf_wr_bool (&w, 0);
-    gf_wr_cstring (&w, "ssh-ed25519");
+    gf_wr_cstring (&w, ANY_ALG);
     gf_wr_string (&w, "garbage", 7);
     raw (&x, m, w.len);
     CHECK_EQ (x.srv_requests, 0);
@@ -1093,12 +1117,53 @@ test_refused_keys (void)
     gf_wr_cstring (&w, "ssh-connection");
     gf_wr_cstring (&w, "publickey");
     gf_wr_bool (&w, 0);
-    gf_wr_cstring (&w, "ssh-ed25519");
+    gf_wr_cstring (&w, ANY_ALG);
     gf_wr_string (&w, blob, bl);
     raw (&x, m, w.len);
     CHECK_EQ (x.srv_requests, 0);
   }
   ap_free (&x);
+
+  /* FIPS has no Ed25519: a server does not show the application such a key,
+     and a client that has only that has nothing to offer.  */
+  if (tst_fips ())
+    {
+      gf_auth_server_config sc = srv_config (GF_AUTH_PUBLICKEY);
+      struct cli_creds cr = { "u", { NULL }, 1, NULL, 0, 0 };
+      const uint8_t *eb;
+      size_t el;
+      gf_key *ed = NULL;
+      gf_writer w;
+
+      CHECK_EQ (gf_key_generate (&ed, GF_KEY_ED25519, 0), GF_OK);
+      eb = gf_key_blob (ed, &el);
+      ready (&x, GF_AUTH_PUBLICKEY, 0);
+      x.authorized[0] = ed;
+      x.nauthorized = 1;
+      gf_writer_init (&w, m, sizeof m);
+      gf_wr_u8 (&w, 50);
+      gf_wr_cstring (&w, "u");
+      gf_wr_cstring (&w, "ssh-connection");
+      gf_wr_cstring (&w, "publickey");
+      gf_wr_bool (&w, 0);
+      gf_wr_cstring (&w, "ssh-ed25519");
+      gf_wr_string (&w, eb, el);
+      raw (&x, m, w.len);
+      CHECK_EQ (x.srv_requests, 0);
+      CHECK_EQ (x.p.sv.closed, 0);
+      ap_free (&x);
+
+      cr.keys[0] = ed;
+      ap_new (&x, &sc, &cr);
+      x.authorized[0] = ed;
+      x.nauthorized = 1;
+      ap_run (&x);
+      CHECK_EQ (x.cli_authenticated, 0);
+      CHECK_EQ (x.cli_failed, 1);
+      CHECK_EQ (x.srv_queries + x.srv_signed, 0);
+      ap_free (&x);
+      gf_key_free (ed);
+    }
 }
 
 static void
@@ -1329,7 +1394,7 @@ test_client_alone (void)
   CHECK_EQ (gf_auth_client_input (a, 0, m, failure (m, "publickey", 0)), GF_OK);
   parse_request (&c, method, alg, &has_sig);
   CHECK (strcmp (method, "publickey") == 0 && !has_sig);
-  CHECK (strcmp (alg, "ssh-ed25519") == 0);
+  CHECK (strcmp (alg, ANY_ALG) == 0);
   obl = 0;
   memcpy (other, gf_key_blob (ukeys[1], &obl), obl);
   CHECK_EQ (gf_auth_client_input (a, 0, m, pk_ok (m, alg, other, obl)),
@@ -1344,12 +1409,12 @@ test_client_alone (void)
   a = cap_client (&c, "u", keys, 1, NULL, 0);
   gf_auth_client_start (a, 0, sid, 32, host, 10);
   gf_auth_client_input (a, 0, m, failure (m, "publickey", 0));
-  CHECK_EQ (gf_auth_client_input (a, 0, m, pk_ok (m, "ssh-ed25519", blob, bl)),
+  CHECK_EQ (gf_auth_client_input (a, 0, m, pk_ok (m, ANY_ALG, blob, bl)),
             GF_OK);
   parse_request (&c, method, alg, &has_sig);
   CHECK (has_sig);			/* Now the signed request.  */
   /* A PK_OK nobody asked for.  */
-  CHECK_EQ (gf_auth_client_input (a, 0, m, pk_ok (m, "ssh-ed25519", blob, bl)),
+  CHECK_EQ (gf_auth_client_input (a, 0, m, pk_ok (m, ANY_ALG, blob, bl)),
             GF_ERR_PROTOCOL);
   gf_auth_client_free (a);
 
@@ -1491,7 +1556,7 @@ test_client_alone (void)
   a = cap_client (&c, "u", keys, 1, "pw", 0);
   gf_auth_client_start (a, 0, sid, 32, host, 10);
   gf_auth_client_input (a, 0, m, failure (m, "publickey,password", 0));
-  gf_auth_client_input (a, 0, m, pk_ok (m, "ssh-ed25519", blob, bl));
+  gf_auth_client_input (a, 0, m, pk_ok (m, ANY_ALG, blob, bl));
   CHECK_EQ (gf_auth_client_input (a, 0, m, failure (m, "password", 1)), GF_OK);
   parse_request (&c, method, alg, &has_sig);
   CHECK (strcmp (method, "password") == 0);
@@ -1550,23 +1615,100 @@ test_construction (void)
 /* Certificates                                                       */
 /* ---------------------------------------------------------------- */
 
+/* FIPS has no Ed25519, so the recorded certificates cannot be used there as
+   they are: their CA is Ed25519, and some certify an Ed25519 key.  This CA
+   takes its place.  It is an RSA one, whose signatures are deterministic, so
+   that a certificate made twice is the same.  */
+static gf_key *fips_ca;
+
+static gf_key *
+fips_ca_key (void)
+{
+  if (fips_ca == NULL)
+    CHECK_EQ (gf_key_generate (&fips_ca, GF_KEY_RSA, 2048), GF_OK);
+  return fips_ca;
+}
+
+/* The key or certificate HEX in OUT; returns its length.  In FIPS a
+   certificate from the Ed25519 CA comes out signed by the CA above, over the
+   key of vec_p256_private if it was over the Ed25519 one, and with everything
+   else as ssh-keygen wrote it.  */
+static size_t
+cert_blob (const char *hex, uint8_t *out, size_t cap)
+{
+  static uint8_t in[4096];
+  size_t n = tst_unhex (hex, in, sizeof in), end, pl;
+  const uint8_t *pb;
+  gf_slice type, nonce, pk;
+  gf_key *k = NULL;
+  gf_reader r;
+  gf_writer w;
+
+  end = tst_ed25519_ca_at (in, n);
+  if (!tst_fips () || end == n)
+    {
+      CHECK (n <= cap);
+      memcpy (out, in, n);
+      return n;
+    }
+  CHECK_EQ (gf_key_from_blob (&k, in, n), GF_ERR_UNSUPPORTED);
+  CHECK (k == NULL);
+  gf_reader_init (&r, in, end);
+  CHECK_EQ (gf_rd_string (&r, &type), GF_OK);
+  CHECK_EQ (gf_rd_string (&r, &nonce), GF_OK);
+  gf_writer_init (&w, out, cap);
+  if (gf_slice_equals (type, "ssh-ed25519-cert-v01@openssh.com"))
+    {
+      CHECK_EQ (gf_rd_string (&r, &pk), GF_OK);
+      CHECK_EQ (gf_key_from_openssh_private (&k, vec_p256_private,
+                                             strlen (vec_p256_private)), GF_OK);
+      pb = gf_key_blob (k, &pl);
+      /* The certificate carries the key's blob without its type name.  */
+      gf_wr_cstring (&w, "ecdsa-sha2-nistp256-cert-v01@openssh.com");
+      gf_wr_string (&w, nonce.data, nonce.len);
+      gf_wr_bytes (&w, pb + 4 + 19, pl - 4 - 19);
+      gf_key_free (k);
+    }
+  else
+    {
+      gf_wr_string (&w, type.data, type.len);
+      gf_wr_string (&w, nonce.data, nonce.len);
+    }
+  gf_wr_bytes (&w, in + end - gf_rd_remaining (&r), gf_rd_remaining (&r));
+  CHECK_EQ (gf_wr_status (&w), GF_OK);
+  return tst_cert_seal (out, w.len, cap, fips_ca_key ());
+}
+
+/* The key or certificate HEX; in FIPS the CA's own key is the one that takes
+   its place.  */
 static gf_key *
 blob_key (const char *hex)
 {
   static uint8_t b[4096];
   gf_key *k = NULL;
-  size_t n = tst_unhex (hex, b, sizeof b);
+  const uint8_t *cab;
+  size_t n;
 
+  if (tst_fips () && hex == vec_ca_ed_blob)
+    {
+      cab = gf_key_blob (fips_ca_key (), &n);
+      CHECK_EQ (gf_key_from_blob (&k, cab, n), GF_OK);
+      return k;
+    }
+  n = cert_blob (hex, b, sizeof b);
   CHECK_EQ (gf_key_from_blob (&k, b, n), GF_OK);
   return k;
 }
 
-/* The key from the private key text with the certificate attached.  */
+/* The key from the private key text with the certificate attached.  In FIPS
+   the P-256 key stands for the Ed25519 one, as in cert_blob.  */
 static gf_key *
 cert_key (const char *priv, const char *cert_hex)
 {
   gf_key *plain = NULL, *cert = blob_key (cert_hex), *both = NULL;
 
+  if (tst_fips () && priv == vec_ed_private)
+    priv = vec_p256_private;
   CHECK_EQ (gf_key_from_openssh_private (&plain, priv, strlen (priv)), GF_OK);
   CHECK_EQ (gf_key_with_certificate (plain, cert, &both), GF_OK);
   gf_key_free (plain);
@@ -1603,8 +1745,8 @@ test_certificates (void)
   const gf_key *both[] = { ca_ed, ca_rsa };
   const gf_key *only_p256[] = { ca_p256 };
   gf_key *ck[4];
-  static const enum gf_sigalg want[4][2] = {
-    { GF_SIG_ED25519_CERT, 0 }, { GF_SIG_ECDSA_NISTP256_CERT, 0 },
+  const enum gf_sigalg want[4][2] = {
+    { ANY_CERT_SIG, 0 }, { GF_SIG_ECDSA_NISTP256_CERT, 0 },
     { GF_SIG_ECDSA_NISTP384_CERT, 0 }, { GF_SIG_RSA_SHA2_512_CERT,
                                          GF_SIG_RSA_SHA2_256_CERT }
   };
@@ -1740,11 +1882,19 @@ test_certificates (void)
     spec.principals = names;
     spec.nprincipals = 1;
     spec.valid_before = 1600000000;
-    CHECK_EQ (gf_key_from_openssh_private (&ca, vec_ca_ed_private,
-                                           strlen (vec_ca_ed_private)), GF_OK);
-    CHECK_EQ (gf_key_from_openssh_private (&plain, vec_ed_private,
-                                           strlen (vec_ed_private)), GF_OK);
-    CHECK_EQ (gf_cert_sign (&cert, ca, plain, &spec, 0), GF_OK);
+    if (!tst_fips ())
+      {
+        CHECK_EQ (gf_key_from_openssh_private (&ca, vec_ca_ed_private,
+                                               strlen (vec_ca_ed_private)),
+                  GF_OK);
+        CHECK_EQ (gf_key_from_openssh_private (&plain, vec_ed_private,
+                                               strlen (vec_ed_private)), GF_OK);
+      }
+    else
+      CHECK_EQ (gf_key_from_openssh_private (&plain, vec_p256_private,
+                                             strlen (vec_p256_private)), GF_OK);
+    CHECK_EQ (gf_cert_sign (&cert, tst_fips () ? fips_ca_key () : ca, plain,
+                            &spec, 0), GF_OK);
     CHECK_EQ (gf_key_with_certificate (plain, cert, &both_parts), GF_OK);
     for (i = 0; i < 2; i++)
       {
@@ -1921,7 +2071,7 @@ test_certificates (void)
     gf_wr_cstring (&w, "ssh-connection");
     gf_wr_cstring (&w, "publickey");
     gf_wr_bool (&w, 0);
-    gf_wr_cstring (&w, "ssh-ed25519");
+    gf_wr_cstring (&w, ANY_ALG);
     gf_wr_string (&w, b, bl);
     CHECK_EQ (gf_conn_send (x.p.cl.c, tst_now, m, w.len), GF_OK);
     pump (&x.p, 0);
@@ -1933,7 +2083,7 @@ test_certificates (void)
     gf_wr_cstring (&w, "ssh-connection");
     gf_wr_cstring (&w, "publickey");
     gf_wr_bool (&w, 0);
-    gf_wr_cstring (&w, "ssh-ed25519-cert-v01@openssh.com");
+    gf_wr_cstring (&w, ANY_CERT_ALG);
     gf_wr_string (&w, b, bl);
     CHECK_EQ (gf_conn_send (x.p.cl.c, tst_now, m, w.len), GF_OK);
     pump (&x.p, 0);
@@ -1941,6 +2091,29 @@ test_certificates (void)
     CHECK_EQ (x.srv_cert_seen, 1);
     ap_free (&x);
   }
+
+  /* FIPS: a certificate for an Ed25519 key loads if its CA can be checked,
+     and is no use: nothing can be signed with it.  */
+  if (tst_fips ())
+    {
+      gf_key *cert = blob_key (vec_p256ca_cert), *ed = NULL, *k = NULL;
+      size_t na = 99;
+
+      CHECK_EQ (gf_key_from_openssh_private (&ed, vec_ed_private,
+                                             strlen (vec_ed_private)), GF_OK);
+      CHECK_EQ (gf_key_with_certificate (ed, cert, &k), GF_OK);
+      (void) gf_key_sigalgs (k, &na);
+      CHECK_EQ (na, 0);
+      cert_login (&x, only_p256, 1, k, "alice", NULL, 0);
+      ap_run (&x);
+      CHECK_EQ (x.cli_authenticated, 0);
+      CHECK_EQ (x.cli_failed, 1);
+      CHECK_EQ (x.srv_requests, 0);
+      ap_free (&x);
+      gf_key_free (k);
+      gf_key_free (ed);
+      gf_key_free (cert);
+    }
 
   /* Configuration: a trusted CA must be a plain key.  */
   {
@@ -1977,8 +2150,10 @@ test_certificates (void)
 /* Security keys                                                      */
 /* ---------------------------------------------------------------- */
 
-/* A token in software: a plain Ed25519 key stands in for the hardware, and
-   the security key has its public key and an application.  */
+static gf_key *soft_sk_public_p256 (const gf_key *plain, const char *app);
+
+/* A token in software: a plain Ed25519 or P-256 key stands in for the
+   hardware, and the security key has its public key and an application.  */
 static gf_key *
 soft_sk_public (const gf_key *plain, const char *app)
 {
@@ -1988,6 +2163,8 @@ soft_sk_public (const gf_key *plain, const char *app)
   gf_writer w;
   gf_key *k = NULL;
 
+  if (gf_key_type (plain) == GF_KEY_ECDSA_P256)
+    return soft_sk_public_p256 (plain, app);
   gf_writer_init (&w, b, sizeof b);
   gf_wr_cstring (&w, "sk-ssh-ed25519@openssh.com");
   gf_wr_string (&w, pb + 4 + 11 + 4, 32);
@@ -2006,6 +2183,7 @@ token_sign (const gf_key *plain, const char *app, const uint8_t *m, size_t ml,
   gf_reader r;
   gf_slice name, raw;
   gf_writer w;
+  int ec = gf_key_type (plain) == GF_KEY_ECDSA_P256;
 
   CHECK_EQ (gf_hash_compute (GF_HASH_SHA256, app, strlen (app), buf, 32), GF_OK);
   buf[32] = flags;
@@ -2014,13 +2192,14 @@ token_sign (const gf_key *plain, const char *app, const uint8_t *m, size_t ml,
   buf[35] = (uint8_t) (counter >> 8);
   buf[36] = (uint8_t) counter;
   CHECK_EQ (gf_hash_compute (GF_HASH_SHA256, m, ml, buf + 37, 32), GF_OK);
-  CHECK_EQ (gf_key_sign (plain, GF_SIG_ED25519, buf, sizeof buf, sig, sizeof sig,
-                         &sl), GF_OK);
+  CHECK_EQ (gf_key_sign (plain, ec ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519,
+                         buf, sizeof buf, sig, sizeof sig, &sl), GF_OK);
   gf_reader_init (&r, sig, sl);
   CHECK_EQ (gf_rd_string (&r, &name), GF_OK);
   CHECK_EQ (gf_rd_string (&r, &raw), GF_OK);
   gf_writer_init (&w, out, cap);
-  gf_wr_cstring (&w, "sk-ssh-ed25519@openssh.com");
+  gf_wr_cstring (&w, ec ? "sk-ecdsa-sha2-nistp256@openssh.com"
+                 : "sk-ssh-ed25519@openssh.com");
   gf_wr_string (&w, raw.data, raw.len);
   gf_wr_u8 (&w, flags);
   gf_wr_u32 (&w, counter);
@@ -2122,6 +2301,7 @@ soft_sk_cert (gf_key *ca, const gf_key *plain, const char *app,
   gf_writer w, pw, cw;
   uint8_t nonce[32];
   gf_key *k = NULL;
+  int ec = gf_key_type (plain) == GF_KEY_ECDSA_P256;
 
   memset (nonce, 0x17, sizeof nonce);
   gf_writer_init (&pw, pr, sizeof pr);
@@ -2134,9 +2314,13 @@ soft_sk_cert (gf_key *ca, const gf_key *plain, const char *app,
     }
   cl = cw.len;
   gf_writer_init (&w, b, sizeof b);
-  gf_wr_cstring (&w, "sk-ssh-ed25519-cert-v01@openssh.com");
+  gf_wr_cstring (&w, ec ? "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com"
+                 : "sk-ssh-ed25519-cert-v01@openssh.com");
   gf_wr_string (&w, nonce, sizeof nonce);
-  gf_wr_string (&w, pb + 4 + 11 + 4, 32);
+  if (ec)		/* The curve and the point.  */
+    gf_wr_bytes (&w, pb + 4 + 19, pl - 4 - 19);
+  else
+    gf_wr_string (&w, pb + 4 + 11 + 4, 32);
   gf_wr_string (&w, app, strlen (app));
   gf_wr_u64 (&w, 3);
   gf_wr_u32 (&w, GF_CERT_USER);
@@ -2149,8 +2333,9 @@ soft_sk_cert (gf_key *ca, const gf_key *plain, const char *app,
   gf_wr_string (&w, "", 0);
   gf_wr_string (&w, cab, cabl);
   signed_len = w.len;
-  CHECK_EQ (gf_key_sign (ca, GF_SIG_ED25519, b, signed_len, sig, sizeof sig, &sl),
-            GF_OK);
+  CHECK_EQ (gf_key_sign (ca, gf_key_type (ca) == GF_KEY_ECDSA_P256
+                         ? GF_SIG_ECDSA_NISTP256 : GF_SIG_ED25519,
+                         b, signed_len, sig, sizeof sig, &sl), GF_OK);
   gf_wr_string (&w, sig, sl);
   CHECK_EQ (gf_key_from_blob (&k, b, w.len), GF_OK);
   return k;
@@ -2215,23 +2400,43 @@ test_security_keys (void)
   const gf_key *cas[1];
   struct ap x;
 
-  CHECK_EQ (gf_key_generate (&plain, GF_KEY_ED25519, 0), GF_OK);
-  CHECK_EQ (gf_key_generate (&ca, GF_KEY_ED25519, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&plain, ANY_TYPE, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&ca, ANY_TYPE, 0), GF_OK);
   sk = soft_sk_public (plain, "ssh:");
   other_app = soft_sk_public (plain, "ssh:other");
+
+  /* FIPS has no Ed25519: such a security key is not shown to the
+     application.  */
+  if (tst_fips ())
+    {
+      gf_key *ed = NULL, *edsk;
+
+      CHECK_EQ (gf_key_generate (&ed, GF_KEY_ED25519, 0), GF_OK);
+      edsk = soft_sk_public (ed, "ssh:");
+      sk_server (&x, &sc);
+      x.authorized[0] = edsk;
+      x.nauthorized = 1;
+      sk_request (&x, "dave", edsk, ed, "ssh:", "sk-ssh-ed25519@openssh.com",
+                  0, 0, 0);
+      CHECK_EQ (x.srv_requests, 0);
+      CHECK_EQ (x.p.sv.closed, 0);
+      ap_free (&x);
+      gf_key_free (edsk);
+      gf_key_free (ed);
+    }
 
   /* The query, then the signature; the application sees the token's flags
      and counter, and the algorithm.  */
   sk_server (&x, &sc);
   x.authorized[0] = sk;
   x.nauthorized = 1;
-  sk_request (&x, "dave", sk, plain, "ssh:", "sk-ssh-ed25519@openssh.com", 0, 0, 0);
+  sk_request (&x, "dave", sk, plain, "ssh:", SK_ALG, 0, 0, 0);
   CHECK_EQ (x.srv_queries, 1);
-  sk_request (&x, "dave", sk, plain, "ssh:", "sk-ssh-ed25519@openssh.com", 1,
+  sk_request (&x, "dave", sk, plain, "ssh:", SK_ALG, 1,
               GF_SK_USER_PRESENT | GF_SK_USER_VERIFIED, 0x01020304);
   CHECK_EQ (x.srv_signed, 1);
   CHECK_EQ (x.srv_authenticated, 1);
-  CHECK_EQ (x.srv_sigalg, GF_SIG_SK_ED25519);
+  CHECK_EQ (x.srv_sigalg, SK_SIG);
   CHECK_EQ (x.srv_sk_flags, GF_SK_USER_PRESENT | GF_SK_USER_VERIFIED);
   CHECK_EQ (x.srv_sk_counter, 0x01020304);
   CHECK_EQ (x.srv_cert_keys, 0);
@@ -2242,12 +2447,12 @@ test_security_keys (void)
   sk_server (&x, &sc);
   x.authorized[0] = sk;
   x.nauthorized = 1;
-  sk_request (&x, "dave", sk, plain, "ssh:", "sk-ssh-ed25519@openssh.com", 1, 0, 1);
+  sk_request (&x, "dave", sk, plain, "ssh:", SK_ALG, 1, 0, 1);
   CHECK_EQ (x.srv_requests, 0);
   CHECK_EQ (x.srv_authenticated, 0);
   CHECK_EQ (x.srv_disconnect, 0);
   /* And then it is touched.  */
-  sk_request (&x, "dave", sk, plain, "ssh:", "sk-ssh-ed25519@openssh.com", 1,
+  sk_request (&x, "dave", sk, plain, "ssh:", SK_ALG, 1,
               GF_SK_USER_PRESENT, 2);
   CHECK_EQ (x.srv_authenticated, 1);
   ap_free (&x);
@@ -2256,9 +2461,9 @@ test_security_keys (void)
   sk_server (&x, &sc);
   x.authorized[0] = sk;
   x.nauthorized = 1;
-  sk_request (&x, "dave", sk, plain, "ssh:other", "sk-ssh-ed25519@openssh.com", 1, 1, 1);
+  sk_request (&x, "dave", sk, plain, "ssh:other", SK_ALG, 1, 1, 1);
   CHECK_EQ (x.srv_requests, 0);
-  sk_request (&x, "dave", other_app, plain, "ssh:", "sk-ssh-ed25519@openssh.com", 1, 1, 1);
+  sk_request (&x, "dave", other_app, plain, "ssh:", SK_ALG, 1, 1, 1);
   CHECK_EQ (x.srv_requests, 0);
   CHECK_EQ (x.srv_authenticated, 0);
   ap_free (&x);
@@ -2267,7 +2472,7 @@ test_security_keys (void)
   sk_server (&x, &sc);
   x.authorized[0] = sk;
   x.nauthorized = 1;
-  sk_request (&x, "dave", sk, plain, "ssh:", "ssh-ed25519", 0, 0, 0);
+  sk_request (&x, "dave", sk, plain, "ssh:", ANY_ALG, 0, 0, 0);
   CHECK_EQ (x.srv_requests, 0);
   ap_free (&x);
 
@@ -2279,29 +2484,29 @@ test_security_keys (void)
   cert = soft_sk_cert (ca, plain, "ssh:", "erin", 0);
   sk_server (&x, &sc);
   x.accept_certs = 1;
-  sk_request (&x, "erin", cert, plain, "ssh:", "sk-ssh-ed25519-cert-v01@openssh.com", 1, 1, 9);
+  sk_request (&x, "erin", cert, plain, "ssh:", SK_CERT_ALG, 1, 1, 9);
   CHECK_EQ (x.srv_authenticated, 1);
   CHECK_EQ (x.srv_cert_seen, 1);
   CHECK_EQ (x.srv_cert_keys, 1);
-  CHECK_EQ (x.srv_sigalg, GF_SIG_SK_ED25519_CERT);
+  CHECK_EQ (x.srv_sigalg, SK_CERT_SIG);
   CHECK_EQ (x.srv_sk_counter, 9);
   CHECK (!x.srv_verify_required);
   ap_free (&x);
   /* Not for this user. */
   sk_server (&x, &sc);
   x.accept_certs = 1;
-  sk_request (&x, "dave", cert, plain, "ssh:", "sk-ssh-ed25519-cert-v01@openssh.com", 1, 1, 9);
+  sk_request (&x, "dave", cert, plain, "ssh:", SK_CERT_ALG, 1, 1, 9);
   CHECK_EQ (x.srv_requests, 0);
   ap_free (&x);
   gf_key_free (cert);
   cert = soft_sk_cert (ca, plain, "ssh:", "erin", 1);
   sk_server (&x, &sc);
   x.accept_certs = 1;
-  sk_request (&x, "erin", cert, plain, "ssh:", "sk-ssh-ed25519-cert-v01@openssh.com", 1,
+  sk_request (&x, "erin", cert, plain, "ssh:", SK_CERT_ALG, 1,
               GF_SK_USER_PRESENT, 9);
   CHECK_EQ (x.srv_authenticated, 0);
   CHECK_EQ (x.srv_requests, 0);
-  sk_request (&x, "erin", cert, plain, "ssh:", "sk-ssh-ed25519-cert-v01@openssh.com", 1,
+  sk_request (&x, "erin", cert, plain, "ssh:", SK_CERT_ALG, 1,
               GF_SK_USER_PRESENT | GF_SK_USER_VERIFIED, 10);
   CHECK_EQ (x.srv_authenticated, 1);
   CHECK (x.srv_verify_required);
@@ -2343,8 +2548,8 @@ test_external_signer (void)
   cas[0] = ca;
   for (k = 0; k < 4; k++)
     pub[k] = public_of (ukeys[k]);
-  CHECK_EQ (gf_key_generate (&spare, GF_KEY_ED25519, 0), GF_OK);
-  CHECK_EQ (gf_key_generate (&plain, GF_KEY_ED25519, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&spare, ANY_TYPE, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&plain, ANY_TYPE, 0), GF_OK);
   sk = soft_sk_public (plain, "ssh:");
 
   /* Each kind of key, signed for by whoever has the private part: inside
@@ -2502,7 +2707,7 @@ test_external_signer (void)
   x.accept_certs = 1;
   ap_run (&x);
   CHECK_EQ (x.cli_authenticated, 1);
-  CHECK_EQ (x.sign_alg, GF_SIG_ED25519_CERT);
+  CHECK_EQ (x.sign_alg, ANY_CERT_SIG);
   CHECK_EQ (x.srv_cert_seen, 2);
   ap_free (&x);
   sc.trusted_user_cas = NULL;
@@ -2520,7 +2725,7 @@ test_external_signer (void)
   x.nauthorized = 1;
   ap_run (&x);
   CHECK_EQ (x.cli_authenticated, 1);
-  CHECK_EQ (x.sign_alg, GF_SIG_SK_ED25519);
+  CHECK_EQ (x.sign_alg, SK_SIG);
   CHECK_EQ (x.srv_sk_flags, GF_SK_USER_PRESENT | GF_SK_USER_VERIFIED);
   CHECK_EQ (x.srv_sk_counter, 7);
   ap_free (&x);
@@ -2569,7 +2774,32 @@ test_security_key_client (void)
   gf_auth_server_config sc = srv_config (GF_AUTH_PUBLICKEY);
   int t;
 
-  for (t = 0; t < 2; t++)
+  /* FIPS has no Ed25519: a client with such a security key does not even ask
+     its token.  */
+  if (tst_fips ())
+    {
+      gf_key *plain = NULL, *sk;
+      static struct cli_creds cr;
+      struct ap x;
+
+      CHECK_EQ (gf_key_generate (&plain, GF_KEY_ED25519, 0), GF_OK);
+      sk = soft_sk_public (plain, "ssh:");
+      cr = (struct cli_creds) { "alice", { sk }, 1, NULL, 0, 0 };
+      ap_new (&x, &sc, &cr);
+      x.sign_mode = SIGN_TOKEN_PACKED;
+      x.token_plain = plain;
+      x.authorized[0] = sk;
+      x.nauthorized = 1;
+      ap_run (&x);
+      CHECK_EQ (x.sign_calls, 0);
+      CHECK_EQ (x.cli_authenticated, 0);
+      CHECK_EQ (x.cli_failed, 1);
+      ap_free (&x);
+      gf_key_free (sk);
+      gf_key_free (plain);
+    }
+
+  for (t = tst_fips () ? 1 : 0; t < 2; t++)
     {
       gf_key *plain = NULL, *sk;
       struct cli_creds cr;
@@ -2867,12 +3097,12 @@ main (void)
   size_t i;
 
   gf_crypto_start (GF_CRYPTO_DEFAULT);
-  CHECK_EQ (gf_key_generate (&hostkey, GF_KEY_ED25519, 0), GF_OK);
-  CHECK_EQ (gf_key_generate (&ukeys[0], GF_KEY_ED25519, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&hostkey, ANY_TYPE, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&ukeys[0], ANY_TYPE, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&ukeys[1], GF_KEY_ECDSA_P256, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&ukeys[2], GF_KEY_ECDSA_P384, 0), GF_OK);
   CHECK_EQ (gf_key_generate (&ukeys[3], GF_KEY_RSA, 2048), GF_OK);
-  CHECK_EQ (gf_key_generate (&stranger, GF_KEY_ED25519, 0), GF_OK);
+  CHECK_EQ (gf_key_generate (&stranger, ANY_TYPE, 0), GF_OK);
   test_construction ();
   test_client_alone ();
   test_publickey ();
@@ -2898,5 +3128,6 @@ main (void)
     gf_key_free (ukeys[i]);
   gf_key_free (stranger);
   gf_key_free (hostkey);
+  gf_key_free (fips_ca);
   TST_DONE ();
 }

@@ -50,6 +50,30 @@
 
 static gf_key *keys[NKEYS];
 
+/* FIPS has no Ed25519, so there the recorded certificates, whose CA is an
+   Ed25519 one, do not load: SUBJECT, the key one of them certifies, is
+   certified again by a P-256 CA.  */
+static gf_key *
+certify (const gf_key *subject)
+{
+  static const char *const names[] = { "alice" };
+  gf_key *ca = NULL, *cert = NULL;
+  gf_cert_spec s;
+
+  memset (&s, 0, sizeof s);
+  s.type = GF_CERT_USER;
+  s.serial = 1;
+  s.key_id = "fips";
+  s.principals = names;
+  s.nprincipals = 1;
+  s.valid_before = 4102444800u;
+  if (gf_key_generate (&ca, GF_KEY_ECDSA_P256, 0) != GF_OK
+      || gf_cert_sign (&cert, ca, subject, &s, 0) != GF_OK)
+    abort ();
+  gf_key_free (ca);
+  return cert;
+}
+
 int
 LLVMFuzzerInitialize (int *argc, char ***argv)
 {
@@ -62,8 +86,14 @@ LLVMFuzzerInitialize (int *argc, char ***argv)
   for (i = 0; i < NKEYS; i++)
     {
       n = fuzz_unhex (vec_agent_signs[i].blob, b, sizeof b);
-      if (gf_key_from_blob (&keys[i], b, n) != GF_OK)
+      if (gf_key_from_blob (&keys[i], b, n) == GF_OK)
+        continue;
+      if (gf_crypto_active_profile () != GF_CRYPTO_FIPS
+          || strstr (vec_agent_signs[i].name, "_cert") == NULL)
         abort ();
+      /* The plain keys come first: 0 is the Ed25519 one, 3 an RSA one.  */
+      keys[i] = certify (keys[strncmp (vec_agent_signs[i].name, "rsa", 3) == 0
+                              ? 3 : 0]);
     }
   return 0;
 }
@@ -284,8 +314,11 @@ fuzz_requests (const uint8_t *data, size_t size, unsigned sel)
   gf_slice a, b;
   uint32_t flags;
   uint8_t t;
-  int rc, forwarding;
+  int rc, forwarding, excluded;
 
+  /* The FIPS profile has no Ed25519, and a request must not name it.  */
+  excluded = gf_crypto_active_profile () == GF_CRYPTO_FIPS && name != NULL
+    && gf_sigalg_from_name (name, strlen (name)) == 0;
   if (out == NULL)
     return;
   rc = gf_agent_sign_request (key, alg, data, size, out, cap, &len);
@@ -293,6 +326,8 @@ fuzz_requests (const uint8_t *data, size_t size, unsigned sel)
     {
       unsigned want = 0;
 
+      if (excluded)
+        die ("a request for an algorithm that FIPS excludes");
       if (name == NULL || gf_sigalg_is_x509 (alg)
           || !gf_sigalg_matches_key_type (alg, kt, strlen (kt)))
         die ("a request for an algorithm that is not the key's");
@@ -318,7 +353,7 @@ fuzz_requests (const uint8_t *data, size_t size, unsigned sel)
     }
   else if (rc != GF_ERR_UNSUPPORTED)
     die ("a sign request failed for another reason");
-  else if (name != NULL && !gf_sigalg_is_x509 (alg)
+  else if (name != NULL && !excluded && !gf_sigalg_is_x509 (alg)
            && gf_sigalg_matches_key_type (alg, kt, strlen (kt))
            && alg != 0)
     die ("a sign request refused that policy allows");

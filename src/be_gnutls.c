@@ -111,6 +111,13 @@ put_padded (const gnutls_datum_t *v, size_t width, uint8_t *tmp)
   return 1;
 }
 
+/* FIPS mode is GnuTLS's own, set by the system or its environment.  */
+int
+gfb_x509_fips (void)
+{
+  return gnutls_fips140_mode_enabled () != 0;
+}
+
 int
 gfb_cert_public (const gfb_cert *c, enum gf_keytype *type,
                  struct gfb_parts *parts, uint8_t *buf, size_t cap)

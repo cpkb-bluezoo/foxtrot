@@ -26,7 +26,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <foxtrot/crypto.h>
+
 static int tst_failures;
+
+/* Whether the tests run in the FIPS profile (foxtrot/crypto.h), which has no
+   Ed25519, no X25519 and no ChaCha20-Poly1305.  A test of something else
+   takes another algorithm there; only what is about one of those three is
+   left out.  */
+static inline int
+tst_fips (void)
+{
+  return gf_crypto_active_profile () == GF_CRYPTO_FIPS;
+}
 
 #define CHECK(cond) \
   do { \
